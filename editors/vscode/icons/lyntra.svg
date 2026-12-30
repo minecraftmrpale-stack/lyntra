@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Lusty Programming Language Official Minimalist Vector Logo -->
+  <polygon points="256,23 458,139.5 458,372.5 256,489 54,372.5 54,139.5" fill="#DC2626"/>
+  <polygon points="458,139.5 458,372.5 256,489 54,372.5 256,256" fill="#B41820"/>
+  <polygon points="458,372.5 256,489 256,256" fill="#991B1B"/>
+  <polygon points="256,23 458,139.5 458,372.5 256,489 54,372.5 54,139.5" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="7" stroke-linejoin="round"/>
+  <polygon points="182,132 246,132 246,332 362,332 340,394 182,394" fill="rgba(60,5,10,0.28)"/>
+  <polygon points="176,124 240,124 240,324 356,324 334,386 176,386" fill="#FFFFFF"/>
+</svg>
