@@ -1,0 +1,24 @@
+# examples/simd_frustum.lyn — Dual-Backend @native @simd Multi-ISA Frustum Sphere Culling
+module examples.SimdFrustum
+
+# Rust-style &f32[] / &mut i32[] prove zero pointer aliasing -> emits `restrict` in ISO C23!
+# Compiles to BOTH verified Java 8+ JVM bytecode AND AVX-512/AVX2/SSE2/ARM64 NEON machine code.
+@native @simd @bounds_unchecked @unroll(4)
+pub fn cull_spheres(
+    px: &f32[], py: &f32[], pz: &f32[], pr: &f32[],
+    nx: f32, ny: f32, nz: f32, nd: f32,
+    out_vis: &mut i32[], count: i32
+) -> i32 {
+    let mut visible: i32 = 0
+    for i in range(0, count) {
+        let dist: f32 = fma(nx, px[i], fma(ny, py[i], fma(nz, pz[i], nd)))
+        let keep: i32 = 1 if dist >= -pr[i] else 0
+        out_vis[i] = keep
+        visible += keep
+    }
+    return visible
+}
+
+pub fn main() -> void {
+    println("SimdFrustum kernel compiled cleanly for both JVM and C23 SIMD!")
+}

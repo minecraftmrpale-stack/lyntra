@@ -1,0 +1,21 @@
+# examples/voxel_bit_tensor.lyn — 3D Section Loops & Hardware Bit-Manipulation
+module examples.VoxelBitTensor
+
+pub fn count_solid_checkerboard() -> i32 {
+    let mut solid: i32 = 0
+    for_section (x, y, z) {
+        if ((x + y + z) & 1) == 0 {
+            solid += 1
+        }
+    }
+    return solid
+}
+
+pub fn main() -> void {
+    print("16x16x16 checkerboard solid voxels: ")
+    println(count_solid_checkerboard())
+    print("Hardware popcnt(0xF0F0F0F0): ")
+    println(popcnt(0x0F0F0F0F))
+    print("Section YZX index(3, 5, 7): ")
+    println(section_idx(3, 5, 7))
+}

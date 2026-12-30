@@ -1,0 +1,46 @@
+# examples/ownership_safety.lyn — Rust Ownership, Zero-Alloc Structs & 256 KB Off-Heap Arena
+module examples.OwnershipSafety
+
+struct Vec3 {
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+enum State {
+    IDLE = 0,
+    ACTIVE = 1,
+    CULLED = 2
+}
+
+pub fn offheap_dot(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> f32 {
+    let a: Vec3 = Vec3 { x: ax, y: ay, z: az }
+    let b: Vec3 = Vec3 { x: bx, y: by, z: bz }
+    unsafe {
+        let mark := arena_mark()
+        defer { arena_reset(mark) }
+        let mem: ptr = arena_alloc(sizeof(Vec3))
+        raw_store_f32(mem, offsetof(Vec3, x), a.x * b.x)
+        raw_store_f32(mem, offsetof(Vec3, y), a.y * b.y)
+        raw_store_f32(mem, offsetof(Vec3, z), a.z * b.z)
+        let dx: f32 = raw_load_f32(mem, offsetof(Vec3, x))
+        let dy: f32 = raw_load_f32(mem, offsetof(Vec3, y))
+        let dz: f32 = raw_load_f32(mem, offsetof(Vec3, z))
+        return dx + dy + dz
+    }
+}
+
+pub fn state_score(s: State) -> i32 {
+    match s {
+        State.IDLE => { return 0 }
+        State.ACTIVE => { return 100 }
+        _ => { return -1 }
+    }
+}
+
+pub fn main() -> void {
+    print("Zero-GC off-heap arena dot((1,2,3),(4,5,6)) = ")
+    println(offheap_dot(1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f))
+    print("Active state score = ")
+    println(state_score(State.ACTIVE))
+}

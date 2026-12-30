@@ -1,0 +1,30 @@
+# examples/colors_and_minecraft.lyn — First-Class `color` & Visual Quality Intrinsics
+module examples.ColorsAndMinecraft
+
+const DAY_SKY: color   = #78A7FF
+const NIGHT_SKY: color = #141B38
+const WATER: color     = #3F76E4CC
+const CHAT_AQUA: color = §b
+
+pub fn twilight_sky(sun_height: f32) -> color {
+    let t: f32 = smoothstep(-0.2f, 0.35f, sun_height)
+    return color_mix(NIGHT_SKY, DAY_SKY, t)
+}
+
+pub fn vibrant_shade(base: color, shade: f32) -> color => color_saturate(color_shade(base, shade), 1.15f)
+
+pub fn main() -> void {
+    println("=== Lyntra 1.0 Color & Voxel Showcase ===")
+    print("Twilight Sky (t=0.1): ")
+    println(twilight_sky(0.1f))
+    print("Shaded Water (#3F76E4CC): ")
+    println(vibrant_shade(WATER, 0.85f))
+    print("Minecraft Aqua (§b): ")
+    println(CHAT_AQUA)
+    print("Rainbow HSL(210°): ")
+    println(hsl_to_color(210.0f, 0.85f, 0.55f))
+
+    let packed: i64 = pack_blockpos(128, 64, -512)
+    print("Packed BlockPos(128, 64, -512) -> unpacked X: ")
+    println(unpack_bx(packed))
+}

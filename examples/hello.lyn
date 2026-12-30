@@ -1,0 +1,27 @@
+# examples/hello.lyn — Welcome to Lyntra 1.0!
+# Run:   lyntra run examples/hello.lyn
+# Build: lyntra build examples/hello.lyn --native
+
+const CRIMSON: color = #DC2626
+const SKY_DAY: color = #78A7FF
+const MC_GOLD: color = §6
+
+# Ultra-short 1-line expression function (=>)
+pub fn boost(x: f32) -> f32 => aces_tonemap(x * 1.35f)
+
+pub fn main() -> void {
+    println("Hello from Lyntra 1.0!")
+
+    # Physically accurate linear-space color blending (no muddy sRGB midpoint!)
+    let horizon: color = color_mix(CRIMSON, SKY_DAY, 0.5f)
+    print("Blended horizon color: ")
+    println(horizon)
+
+    print("Minecraft Gold (§6):   ")
+    println(MC_GOLD)
+
+    # Functional pipeline operator |>
+    let hdr := 1.4f |> boost
+    print("ACES tone-mapped HDR:  ")
+    println(hdr)
+}
