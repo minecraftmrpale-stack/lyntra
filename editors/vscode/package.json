@@ -1,0 +1,51 @@
+{
+  "name": "lyntra-lang",
+  "displayName": "Lyntra (Systems, Voxel & Color Language)",
+  "description": "Official Lyntra (.lyn, .lyntra) syntax highlighting, inline #RRGGBB / #RRGGBBAA / Minecraft §0-§f color swatches & picker, and Crimson Hexagon L icon.",
+  "version": "1.0.0",
+  "publisher": "lyntra",
+  "icon": "icons/lyntra.png",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "activationEvents": [
+    "onLanguage:lyntra"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "lyntra",
+        "aliases": [
+          "Lyntra",
+          "lyntra"
+        ],
+        "extensions": [
+          ".lyn",
+          ".lyntra"
+        ],
+        "icon": {
+          "light": "./icons/lyntra.svg",
+          "dark": "./icons/lyntra.svg"
+        },
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lyntra",
+        "scopeName": "source.lyntra",
+        "path": "./syntaxes/lyntra.tmLanguage.json"
+      }
+    ]
+  }
+}
