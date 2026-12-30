@@ -1,0 +1,41 @@
+name: Lyntra CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Grant execute permission for gradlew
+        if: runner.os != 'Windows'
+        run: chmod +x gradlew bin/lyntra
+      - name: Run full Lyntra compiler & runtime test suite (-Xverify:all)
+        run: ./gradlew test cliJar
+      - name: Smoke-test CLI on all examples
+        shell: bash
+        run: |
+          for f in examples/*.lyn; do
+            java -jar build/libs/lyntra-cli-1.0.0.jar check "$f"
+          done
+          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/hello.lyn
+          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/colors_and_minecraft.lyn
+          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/ownership_safety.lyn
+          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/voxel_bit_tensor.lyn
+      - name: Verify standalone ISO C23 native binary compilation (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          java -jar build/libs/lyntra-cli-1.0.0.jar build examples/hello.lyn --native -o build/hello_native
+          ./build/hello_native
