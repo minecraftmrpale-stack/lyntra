@@ -1,0 +1,15 @@
+.gradle/
+build/
+out/
+*.class
+*.exe
+*.o
+*.obj
+*.dll
+*.so
+*.dylib
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
