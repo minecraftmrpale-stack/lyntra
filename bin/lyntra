@@ -1,9 +1,10 @@
 #!/usr/bin/env sh
 set -e
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-JAR_PATH="$SCRIPT_DIR/../build/libs/lyntra-cli-1.0.0.jar"
-if [ ! -f "$JAR_PATH" ]; then JAR_PATH="$SCRIPT_DIR/lyntra-cli-1.0.0.jar"; fi
-if [ ! -f "$JAR_PATH" ]; then JAR_PATH="$HOME/.lyntra/lyntra-cli-1.0.0.jar"; fi
+JAR_PATH="$SCRIPT_DIR/../build/libs/lyntra-cli-1.1.0.jar"
+if [ ! -f "$JAR_PATH" ]; then JAR_PATH="$SCRIPT_DIR/lyntra-cli-1.1.0.jar"; fi
+if [ ! -f "$JAR_PATH" ]; then JAR_PATH="$HOME/.lyntra/lyntra-cli-1.1.0.jar"; fi
+if [ ! -f "$JAR_PATH" ]; then JAR_PATH="$SCRIPT_DIR/../build/libs/lyntra-cli-1.0.0.jar"; fi
 if [ ! -f "$JAR_PATH" ]; then
     echo "[lyntra] Compiler JAR not found. Run: ./gradlew cliJar" >&2
     exit 1
