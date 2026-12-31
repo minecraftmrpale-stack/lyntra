@@ -28,14 +28,15 @@ jobs:
         shell: bash
         run: |
           for f in examples/*.lyn; do
-            java -jar build/libs/lyntra-cli-1.0.0.jar check "$f"
+            java -jar build/libs/lyntra-cli-1.1.0.jar check "$f"
           done
-          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/hello.lyn
-          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/colors_and_minecraft.lyn
-          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/ownership_safety.lyn
-          java -jar build/libs/lyntra-cli-1.0.0.jar run examples/voxel_bit_tensor.lyn
+          java -jar build/libs/lyntra-cli-1.1.0.jar run examples/hello.lyn
+          java -jar build/libs/lyntra-cli-1.1.0.jar run examples/natural_english.lyn
+          java -jar build/libs/lyntra-cli-1.1.0.jar run examples/colors_and_minecraft.lyn
+          java -jar build/libs/lyntra-cli-1.1.0.jar run examples/ownership_safety.lyn
+          java -jar build/libs/lyntra-cli-1.1.0.jar run examples/voxel_bit_tensor.lyn
       - name: Verify standalone ISO C23 native binary compilation (Linux/macOS)
         if: runner.os != 'Windows'
         run: |
-          java -jar build/libs/lyntra-cli-1.0.0.jar build examples/hello.lyn --native -o build/hello_native
-          ./build/hello_native
+          java -jar build/libs/lyntra-cli-1.1.0.jar build examples/natural_english.lyn --native -o build/natural_native
+          ./build/natural_native
