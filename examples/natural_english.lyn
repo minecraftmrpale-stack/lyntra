@@ -1,0 +1,65 @@
+# examples/natural_english.lyn — Lyntra 1.1 Spoken-English Showcase!
+# Write code that reads like natural spoken English — while compiling to Verified
+# Java 8+ JVM Bytecode AND Bare-Metal ISO C23 Multi-ISA SIMD with zero overhead!
+#
+# Run:   lyntra run examples/natural_english.lyn
+# Build: lyntra build examples/natural_english.lyn --native
+
+constant SUNSET    be #FF5E3A
+constant NIGHT_SKY be #141B38
+constant GREETING  be "Welcome to Lyntra 1.1 (Natural Spoken English Edition)!"
+
+record Player {
+    health: int,
+    energy: float
+}
+
+choice Tier {
+    Bronze,
+    Silver,
+    Apex
+}
+
+public define bonus_for(tier: Tier) gives int {
+    check tier {
+        when Tier.Apex then give back 60
+        when Tier.Silver then give back 30
+        otherwise then give back 10
+    }
+}
+
+@native @simd @bounds_unchecked
+public define scale_and_accumulate(
+    gain: float,
+    samples: readonly float[],
+    output: writable float[],
+    total: int
+) gives nothing {
+    repeat i from 0 below total {
+        set output[i] to multiply_add(gain, samples[i], output[i])
+    }
+}
+
+public define main() gives nothing {
+    say(GREETING)
+
+    var player be Player { health: 75, energy: 1.25f }
+    increase player.health by bonus_for(Tier.Apex)
+
+    var score be player.health into keep_between(0, 150)
+    when score is at least 100 and not (score is 0) {
+        say("Player reached Apex tier! Health score = ", score)
+    } otherwise {
+        say("Keep climbing! Score = ", score)
+    }
+
+    var sum be 0
+    repeat n from 2 to 10 by 2 {
+        increase sum by n
+    }
+    say("Even numbers 2 to 10 sum = ", sum)
+
+    let dusk be mix_colors(SUNSET, NIGHT_SKY, 0.5f)
+    let bright_hdr be player.energy into tonemap_hdr
+    say("Dusk horizon: ", dusk, " | ACES HDR energy: ", bright_hdr)
+}
