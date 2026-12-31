@@ -1,8 +1,8 @@
 {
   "name": "lyntra-lang",
   "displayName": "Lyntra (Systems, Voxel & Color Language)",
-  "description": "Official Lyntra (.lyn, .lyntra) syntax highlighting, inline #RRGGBB / #RRGGBBAA / Minecraft §0-§f color swatches & picker, and Crimson Hexagon L icon.",
-  "version": "1.0.0",
+  "description": "Official Lyntra 1.1 (.lyn, .lyntra) Natural-English & Systems syntax highlighting, inline #RRGGBB / #RRGGBBAA / Minecraft §0-§f color swatches & picker, and Crimson Hexagon L icon.",
+  "version": "1.1.0",
   "publisher": "lyntra",
   "icon": "icons/lyntra.png",
   "engines": {
