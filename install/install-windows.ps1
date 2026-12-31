@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Lyntra 1.0 CLI, Windows File Explorer Crimson Hexagon L icons (.lyn, .lyntra),
+  Installs the Lyntra 1.1 CLI, Windows File Explorer Crimson Hexagon L icons (.lyn, .lyntra),
   and VS Code / Notepad++ syntax highlighting for the current user (no admin required).
 #>
 $ErrorActionPreference = "Stop"
@@ -9,8 +9,8 @@ $InstallDir = Join-Path $env:USERPROFILE ".lyntra"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 # 1. Install CLI JAR + wrapper + ICO
-$jarSrc = Join-Path $RepoRoot "build\libs\lyntra-cli-1.0.0.jar"
-if (Test-Path $jarSrc) { Copy-Item -Force $jarSrc (Join-Path $InstallDir "lyntra-cli-1.0.0.jar") }
+$jarSrc = Join-Path $RepoRoot "build\libs\lyntra-cli-1.1.0.jar"
+if (Test-Path $jarSrc) { Copy-Item -Force $jarSrc (Join-Path $InstallDir "lyntra-cli-1.1.0.jar") }
 Copy-Item -Force (Join-Path $RepoRoot "bin\lyntra.bat") (Join-Path $InstallDir "lyntra.bat")
 $icoDst = Join-Path $InstallDir "lyntra-file.ico"
 Copy-Item -Force (Join-Path $RepoRoot "assets\lyntra-file.ico") $icoDst
@@ -45,7 +45,7 @@ foreach ($ext in @(".lyn", ".lyntra")) {
 
 # 4. Install VS Code extension if Microsoft VS Code is present
 $codeCli = Join-Path $env:LOCALAPPDATA "Programs\Microsoft VS Code\bin\code.cmd"
-$vsix = Join-Path $RepoRoot "editors\lyntra-lang-1.0.0.vsix"
+$vsix = Join-Path $RepoRoot "editors\lyntra-lang-1.1.0.vsix"
 if ((Test-Path $codeCli) -and (Test-Path $vsix)) {
     & $codeCli --install-extension $vsix --force
 }
