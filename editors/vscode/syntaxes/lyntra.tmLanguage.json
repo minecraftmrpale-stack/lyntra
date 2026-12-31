@@ -83,19 +83,19 @@
       "patterns": [
         {
           "name": "keyword.control.lyntra",
-          "match": "\\b(if|elif|else|for|for_section|for_chunk|in|range|while|match|return|break|continue|defer|go)\\b"
+          "match": "\\b(if|when|unless|elif|else|otherwise|then|for|repeat|each|voxel|column|section|chunk|from|to|below|by|times|for_section|for_chunk|in|range|while|until|match|check|inspect|case|default|into|return|give|back|break|stop|continue|skip|defer|cleanup|later|go|background|spawn)\\b"
         },
         {
           "name": "storage.type.declaration.lyntra",
-          "match": "\\b(module|package|pub|fn|def|func|struct|enum|const|let|mut|own|move|unsafe|sizeof|offsetof)\\b"
+          "match": "\\b(module|package|pub|public|fn|def|func|function|define|gives|returns|struct|record|enum|choice|const|constant|let|var|be|set|increase|decrease|multiply|divide|modulo|mut|mutable|changeable|own|owned|readonly|shared|writable|move|transfer|unsafe|lowlevel|unchecked|sizeof|offsetof)\\b"
         },
         {
           "name": "keyword.operator.logical.lyntra",
-          "match": "\\b(and|or|not)\\b"
+          "match": "\\b(and|or|not|is|isnt|equals|does|equal|greater|more|above|over|less|fewer|under|at|least|most|than|exceeds)\\b"
         },
         {
           "name": "constant.language.boolean.lyntra",
-          "match": "\\b(true|false|True|False)\\b"
+          "match": "\\b(true|false|True|False|yes|no)\\b"
         }
       ]
     },
@@ -103,7 +103,7 @@
       "patterns": [
         {
           "name": "entity.name.type.primitive.lyntra",
-          "match": "\\b(i8|i16|i32|i64|f32|f64|bool|ptr|color|str|void)\\b"
+          "match": "\\b(i8|byte|i16|short|i32|int|integer|number|i64|long|f32|float|decimal|f64|double|bool|boolean|ptr|pointer|address|color|colour|str|text|string|void|nothing)\\b"
         },
         {
           "name": "entity.name.type.lyntra",
@@ -123,11 +123,11 @@
       "patterns": [
         {
           "name": "support.function.builtin.lyntra",
-          "match": "\\b(print|println|pack_blockpos|unpack_bx|unpack_by|unpack_bz|pack_chunkpos|pack_sectionpos|section_idx|tensor_coarse|tensor_fine|pack_light|unpack_block_light|unpack_sky_light|pack_abgr|smoothstep|srgb_to_linear|linear_to_srgb|aces_tonemap|rgb|rgba|hsl_to_color|mc_color|color_r|color_g|color_b|color_a|color_luma|color_to_abgr|abgr_to_color|color_to_argb|argb_to_color|color_mix|color_shade|color_saturate)\\b"
+          "match": "\\b(say|show|write|print|println|mix_colors|blend_colors|shade_color|saturate_color|brightness_of|red_of|green_of|blue_of|alpha_of|color_from_hsl|tonemap_hdr|pack_blockpos|unpack_bx|unpack_by|unpack_bz|pack_chunkpos|pack_sectionpos|section_idx|tensor_coarse|tensor_fine|pack_light|unpack_block_light|unpack_sky_light|pack_abgr|smoothstep|srgb_to_linear|linear_to_srgb|aces_tonemap|rgb|rgba|hsl_to_color|mc_color|color_r|color_g|color_b|color_a|color_luma|color_to_abgr|abgr_to_color|color_to_argb|argb_to_color|color_mix|color_shade|color_saturate)\\b"
         },
         {
           "name": "support.function.builtin.hardware.lyntra",
-          "match": "\\b(len|popcnt|ctz|clz|rotl|rotr|bswap|abs|sqrt|rsqrt|floor_i32|min|max|clamp|lerp|fma|select|f32_to_bits|bits_to_f32|f64_to_bits|bits_to_f64|ptr_null|ptr_is_null|ptr_add|arena_mark|arena_alloc|arena_reset|offheap_alloc|offheap_free|offheap_zero|offheap_copy|raw_load_i8|raw_load_i16|raw_load_i32|raw_load_i64|raw_load_f32|raw_load_f64|raw_store_i8|raw_store_i16|raw_store_i32|raw_store_i64|raw_store_f32|raw_store_f64|fast_load_i32|fast_load_i64|fast_load_f32|fast_load_f64|fast_store_i32|fast_store_i64|fast_store_f32|fast_store_f64)\\b"
+          "match": "\\b(length_of|count_of|size_of_array|smallest|largest|keep_between|limit|blend_numbers|multiply_add|square_root|fast_inv_sqrt|round_down|absolute|choose|count_ones|trailing_zeros|leading_zeros|rotate_left|rotate_right|swap_bytes|hash_64|morton_2d|morton_3d|flood_bits_64|vertex_ao|slope_sunlight|save_arena|borrow_arena|release_arena|null_pointer|is_null|morton2d|morton3d|wyhash64|swar_flood64|ao_vertex|normal_shade|len|popcnt|ctz|clz|rotl|rotr|bswap|abs|sqrt|rsqrt|floor_i32|min|max|clamp|lerp|fma|select|f32_to_bits|bits_to_f32|f64_to_bits|bits_to_f64|ptr_null|ptr_is_null|ptr_add|arena_mark|arena_alloc|arena_reset|offheap_alloc|offheap_free|offheap_zero|offheap_copy|raw_load_i8|raw_load_i16|raw_load_i32|raw_load_i64|raw_load_f32|raw_load_f64|raw_store_i8|raw_store_i16|raw_store_i32|raw_store_i64|raw_store_f32|raw_store_f64|fast_load_i32|fast_load_i64|fast_load_f32|fast_load_f64|fast_store_i32|fast_store_i64|fast_store_f32|fast_store_f64)\\b"
         }
       ]
     },
