@@ -1,125 +1,129 @@
-# The Lyntra Programming Language Book (v1.0)
+# The Lyntra Programming Language Book (v1.1)
 
-Welcome to **Lyntra** — a high-performance, memory-safe systems and voxel programming language that blends the best ergonomics of **Python**, the static ownership safety of **Rust**, the clean concurrency & `defer` of **Go**, and the portability of **Java**, compiling from a single `.lyn` source file to **both Verified Java 8+ JVM Bytecode and Bare-Metal Multi-ISA ISO C23 SIMD**.
+Welcome to **Lyntra 1.1** — a high-performance, memory-safe systems, voxel, and natural-English programming language that blends **spoken English readability**, the ergonomics of **Python**, the static ownership safety of **Rust**, the clean concurrency & `defer` of **Go**, and the portability of **Java**, compiling from a single `.lyn` source file to **both Verified Java 8+ JVM Bytecode and Bare-Metal Multi-ISA ISO C23 SIMD**.
 
 ---
 
-## 1. Hello, Lyntra!
+## 1. Hello, Lyntra 1.1!
 
-Create a file named `hello.lyn`:
+Create `hello.lyn` in **Natural Spoken-English style**:
 
 ```lyntra
-# Explicit `module` header is optional for standalone scripts!
-pub fn main() -> void {
-    println("Hello, Lyntra!")
+public define main() gives nothing {
+    say("Hello, Lyntra 1.1!")
 }
 ```
 
-Run immediately in memory:
+Or in **compact systems style** (both compile to identical bytecode & C23!):
+
+```lyntra
+pub fn main() -> void => println("Hello, Lyntra 1.1!")
+```
+
+Run immediately in memory or compile to a native executable:
 ```bash
 lyntra run hello.lyn
-```
-
-Or compile to a standalone native binary (zero JVM required):
-```bash
 lyntra build hello.lyn --native -o hello
-./hello
 ```
 
 ---
 
-## 2. Types & Variables
+## 2. Spoken-English Types, Constants & Variables
 
-Lyntra uses Rust-style immutability by default (`let x = ...`), explicit mutability (`let mut x = ...`), and Go's walrus type inference (`x := ...`):
+| Spoken English (`1.1`) | Systems Alias | Width | Description |
+| :--- | :--- | :--- | :--- |
+| `byte`, `short`, `int` (`integer`/`number`), `long` | `i8`, `i16`, `i32`, `i64` | 1–8 B | Signed fixed-width integers |
+| `float` (`decimal`), `double` | `f32`, `f64` | 4–8 B | IEEE-754 floating point |
+| `boolean` (`yes` / `no`) | `bool` (`true` / `false`) | 1 B | Boolean logic |
+| `color` (`colour`) | `color` | 4 B | Strongly-typed 32-bit ABGR (`#RRGGBB`, `#RRGGBBAA`, `§0..§f`) |
+| `text` (`string`) | `str` | ref | UTF-8 string (`"..."` or `'...'`, safe `is` value equality) |
+| `pointer` (`address`) | `ptr` | 8 B | Raw 64-bit off-heap memory address (`lowlevel` / `unsafe`) |
+| `nothing` | `void` | 0 B | Empty return type |
+| `record` / `choice` | `struct` / `enum` | flat | Zero-allocation value struct & int-backed enum |
+| `owned T[]`, `readonly T[]`, `writable T[]` | `own T[]`, `&T[]`, `&mut T[]` | buffer | Rust borrow-checked array buffers |
 
-| Type | Width | Description |
-| :--- | :--- | :--- |
-| `i8`, `i16`, `i32`, `i64` | 1–8 B | Signed fixed-width integers |
-| `f32`, `f64` | 4–8 B | IEEE-754 floating point |
-| `bool` | 1 B | `true`/`false` (or Python `True`/`False`) |
-| `color` | 4 B | Strongly-typed 32-bit packed ABGR color (`#RRGGBB`, `#RRGGBBAA`, `§0..§f`) |
-| `ptr` | 8 B | Raw 64-bit off-heap memory address (`unsafe`) |
-| `str` | ref | UTF-8 string value |
-| `struct` | flat | Zero-allocation scalarized stack value struct |
-| `enum` | 4 B | Zero-allocation integer-backed enum |
-| `own T[]`, `&T[]`, `&mut T[]` | buffer | Owned, shared read-only, or exclusive mutable array buffers |
-
----
-
-## 3. Concise Syntax: 1-Line `=>`, Pipelines `|>`, Ranges & 3D Loops
+### Declaring & Updating Variables
 
 ```lyntra
-# 1-line expression functions
-pub fn clamp01(x: f32) -> f32 => clamp(x, 0.0f, 1.0f)
+constant MAX_SCORE be 100        # Inferred immutable constant
+let title be "Apex"              # Immutable local (reassigning raises E0384)
+var score be 10                  # Mutable local
 
-# Functional pipeline operator |>
-let toned := raw_hdr |> clamp01 |> aces_tonemap
+increase score by 25             # score += 25
+decrease score by 5              # score -= 5
+set score to 80                  # score = 80
+```
 
-# Inclusive & exclusive ranges
-for i in 0..16 { ... }
-for i in 0..=15 { ... }
-for i in range(0, 64, 4) { ... }
+---
 
-# Built-in 3D Voxel Section (16x16x16) and Chunk (16x16) loops
-for_section (x, y, z) {
-    let idx := section_idx(x, y, z)
+## 3. Natural Comparisons, Conditionals, Loops & Pipelines
+
+```lyntra
+when score is at least 80 and title is "Apex" {
+    say("Passed with score: ", score)
+} otherwise when score is above 50 {
+    say("Almost there!")
+} otherwise {
+    say("Try again")
 }
-for_chunk (x, z) { ... }
+
+unless game_over then say("Still running!")
+
+# Counted, inclusive ('to'), and exclusive ('below' / 'until') loops
+repeat 3 times { say("Ping!") }
+repeat i from 1 to 10 { ... }            # 1..=10 (includes 10)
+repeat i from 0 below 64 by 4 { ... }    # 0, 4, 8, ..., 60
+
+# 3D 16x16x16 Voxel Section & 2D 16x16 Chunk loops
+for each voxel (x, y, z) in section {
+    let idx be section_idx(x, y, z)
+}
+
+# Functional pipelines with `into` or `|>`
+let safe_score be score into keep_between(0, MAX_SCORE)
 ```
 
 ---
 
 ## 4. First-Class `color` Type
 
-Lyntra treats colors as real typed values — adding two raw colors (`#FF0000 + #00FF00`) is a compile-time error (`E0308`), preventing accidental channel overflow bugs:
+Adding two raw colors (`#FF0000 + #00FF00`) is a compile-time error (`E0308`), preventing channel overflow bugs:
 
 ```lyntra
-const CRIMSON: color = #DC2626
-const WATER: color   = #3F76E4CC   # 8-digit RGBA with alpha!
-const GOLD: color    = §6          # Official Minecraft §0..§f palette!
+constant CRIMSON be #DC2626
+constant WATER   be #3F76E4CC
+constant GOLD    be §6
 
-let blended: color = color_mix(CRIMSON, WATER, 0.5f)   # Linear-space blend
-let shaded: color  = color_shade(CRIMSON, 0.8f)        # Hue-preserving shade
-let vivid: color   = color_saturate(CRIMSON, 1.2f)     # Rec.709 saturation
-let sky: color     = hsl_to_color(210.0f, 0.8f, 0.55f)
+let blended be mix_colors(CRIMSON, WATER, 0.5f)   # Linear-space blend
+let shaded  be shade_color(CRIMSON, 0.8f)         # Hue-preserving shade
+let vivid   be saturate_color(CRIMSON, 1.2f)      # Rec.709 saturation
 ```
 
 ---
 
-## 5. Rust-Style Static Safety (Compile-Time Guarantees)
-
-Lyntra's borrow checker catches memory and mutation hazards before generating a single instruction:
-- **`E0382` (Use After Move):** Using an `own T[]` buffer after `move x`.
-- **`E0384` (Immutable Assignment):** Reassigning a `let x` binding without `mut`.
-- **`E0502` (Borrow / Alias Violation):** Writing through `&T[]` or passing the same array as `&mut` twice in one call — which lets the C23 backend emit `restrict` pointers for safe LLVM SIMD auto-vectorization!
-- **`E0133` (Unsafe Required):** Calling `ptr_add`, `arena_alloc`, `offheap_alloc`, `raw_load_*`, `raw_store_*`, or `fast_load_*` outside an explicit `unsafe { ... }` block.
-
----
-
-## 6. Off-Heap `ptr`, 256 KB Scratch Arena & Go `defer`
+## 5. Rust Static Safety & Bare-Metal SIMD
 
 ```lyntra
-struct Particle { x: f32, y: f32, z: f32, life: i32 }
-
-pub fn simulate() -> f32 {
-    unsafe {
-        let mark := arena_mark()
-        defer { arena_reset(mark) }   # Guaranteed LIFO cleanup on every return path!
-        let p: ptr = arena_alloc(sizeof(Particle))
-        raw_store_f32(p, offsetof(Particle, x), 42.0f)
-        return raw_load_f32(p, offsetof(Particle, x))
+@native @simd @bounds_unchecked
+public define fma_kernel(gain: float, src: readonly float[], dst: writable float[], n: int) gives nothing {
+    repeat i from 0 below n {
+        set dst[i] to multiply_add(gain, src[i], dst[i])
     }
 }
 ```
 
----
+- Passing the same buffer as both `src` and `dst` fails at compile time with **`E0502`**, proving zero aliasing so the ISO C23 backend safely emits `const float *restrict src, float *restrict dst` for AVX-512 / AVX2 / ARM64 NEON vectorization!
+- Low-level 256 KB thread-local off-heap scratch arena:
+```lyntra
+record Vec2 { x: float, y: float }
 
-## 7. Dual-Backend Annotations (`@native`, `@simd`, `@unroll`, `@bounds_unchecked`)
-
-Annotate hot loops with `@native @simd @bounds_unchecked @unroll(4)` to compile them into both verified JVM bytecode and Multi-ISA C23 SIMD machine code (`lyntra build kernel.lyn --jni-c` or `--native`).
-
----
-
-## 8. Editor Integration & LSP
-
-Lyntra ships with a built-in JSON-RPC 2.0 Language Server (`lyntra lsp`) plus official extensions for **VS Code**, **Antigravity IDE**, and **Notepad++** located under `editors/`.
+public define demo() gives float {
+    lowlevel {
+        let mark be save_arena()
+        later { release_arena(mark) }
+        let p: pointer be borrow_arena(sizeof(Vec2))
+        raw_store_f32(p, offsetof(Vec2, x), 42.0f)
+        give back raw_load_f32(p, offsetof(Vec2, x))
+    }
+}
+```
