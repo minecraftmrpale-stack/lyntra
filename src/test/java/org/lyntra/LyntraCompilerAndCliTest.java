@@ -179,4 +179,126 @@ public class LyntraCompilerAndCliTest {
         assertTrue(Files.exists(outC));
         assertTrue(new String(Files.readAllBytes(outC), StandardCharsets.UTF_8).contains("int main(void)"));
     }
+
+    @Test
+    public void testLyntra11NaturalSpokenEnglishSyntaxAndBugfixesDualBackend() throws Exception {
+        String naturalSrc = ""
+                + "module org.lyntra.test.NaturalEnglish11\n"
+                + "public constant TITLE be 'Lyntra 1.1 Natural'\n"
+                + "public constant RATIO: float be 1.5f\n"
+                + "constant BLENDED_CONST be mix_colors(#DC2626, #78A7FF, 0.5f)\n"
+                + "\n"
+                + "public record Stats { score: int, mult: float }\n"
+                + "public choice Rank { Rookie, Veteran, Legend be 9 }\n"
+                + "\n"
+                + "public define rank_bonus(r: Rank) gives int {\n"
+                + "    check r {\n"
+                + "        when Rank.Legend then give back 50\n"
+                + "        when Rank.Rookie or Rank.Veteran then give back 20\n"
+                + "        otherwise then give back 0\n"
+                + "    }\n"
+                + "}\n"
+                + "\n"
+                + "@hot_c2 @native @simd @bounds_unchecked\n"
+                + "public define boost_array(gain: float, src: readonly float[], dst: writable float[], n: int) gives nothing {\n"
+                + "    repeat i from 0 below n {\n"
+                + "        set dst[i] to multiply_add(gain, src[i], dst[i])\n"
+                + "    }\n"
+                + "}\n"
+                + "\n"
+                + "public define evaluate_player(tag: text) gives int {\n"
+                + "    var st be Stats { score: 10, mult: RATIO }\n"
+                + "    increase st.score by rank_bonus(Rank.Legend)\n"
+                + "    decrease st.score by 4\n"
+                + "    multiply st.score by 2\n"
+                + "    divide st.score by 2\n"
+                + "    modulo st.score by 100\n"
+                + "\n"
+                + "    unless tag is 'skip' {\n"
+                + "        when tag is 'Lyntra 1.1 Natural' and st.score is at least 50 and st.score is not 0 {\n"
+                + "            repeat 3 times {\n"
+                + "                increase st.score by 1\n"
+                + "            }\n"
+                + "        } otherwise {\n"
+                + "            set st.score to -1\n"
+                + "        }\n"
+                + "    }\n"
+                + "\n"
+                + "    var c be 0\n"
+                + "    until c is at least 6 {\n"
+                + "        increase c by 2\n"
+                + "    }\n"
+                + "    repeat k from 1 to 4 by 1 {\n"
+                + "        increase c by k\n"
+                + "    }\n"
+                + "    let morton be morton_2d(3, 3)\n"
+                + "    let h64 be hash_64(123L, 456L)\n"
+                + "    when h64 is not 0L and BLENDED_CONST is not #000000 {\n"
+                + "        increase c by morton\n"
+                + "    }\n"
+                + "    give back (st.score + c) into keep_between(0, 500)\n"
+                + "}\n"
+                + "\n"
+                + "public define main() gives nothing {\n"
+                + "    say('Title=', TITLE, ' | Result=', evaluate_player(new_tag()))\n"
+                + "}\n"
+                + "define new_tag() gives text => 'Lyntra 1.1 Natural'\n";
+
+        Map<String, byte[]> classes = LyntraCompiler.compileSource("natural11.lyn", naturalSrc);
+        LyntraCompiler.InMemoryClassLoader cl = new LyntraCompiler.InMemoryClassLoader(getClass().getClassLoader(), classes);
+        Class<?> cls = cl.loadClass("org.lyntra.test.NaturalEnglish11");
+
+        // Verify f32 ConstantValue & String ConstantValue & <clinit> dynamic constant!
+        assertEquals("Lyntra 1.1 Natural", cls.getField("TITLE").get(null));
+        assertEquals(1.5f, cls.getField("RATIO").getFloat(null), 1e-6f);
+        assertNotEquals(0, cls.getField("BLENDED_CONST").getInt(null));
+
+        // Verify non-interned runtime String value equality (`new String(...)` != literal ref, but `is` must return true!)
+        Method eval = cls.getMethod("evaluate_player", String.class);
+        int score = ((Integer) eval.invoke(null, new String("Lyntra 1.1 Natural"))).intValue();
+        // st.score: ((10 + 50 - 4) * 2 / 2) % 100 = 56; + 3 = 59; c: 6 + (1+2+3+4)=16 + morton2d(3,3)=15 -> 31; 59 + 31 = 90!
+        assertEquals(90, score);
+
+        // Verify Spoken-English @hot_c2 @native SIMD array kernel
+        float[] srcArr = new float[]{1.0f, 2.0f, 3.0f, 4.0f};
+        float[] dstArr = new float[]{10.0f, 20.0f, 30.0f, 40.0f};
+        cls.getMethod("boost_array", float.class, float[].class, float[].class, int.class)
+                .invoke(null, 2.0f, srcArr, dstArr, 4);
+        assertArrayEquals(new float[]{12.0f, 24.0f, 36.0f, 48.0f}, dstArr, 1e-5f);
+
+        // Verify variadic `say(...)` output
+        PrintStream oldOut = System.out;
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(baos, true, "UTF-8"));
+            cls.getMethod("main").invoke(null);
+        } finally {
+            System.setOut(oldOut);
+        }
+        String printed = baos.toString("UTF-8").replace("\r\n", "\n");
+        assertTrue(printed.contains("Title=Lyntra 1.1 Natural | Result=90\n"), printed);
+
+        // Verify BOTH JNI C23 and Standalone C23 emit clean UB-free C23 with lyntra_str_eq and restrict!
+        String jniC = LyntraCompiler.compileSourceToNativeC23("natural11.lyn", naturalSrc);
+        assertTrue(jniC.contains("const float *restrict src, int32_t _len_src, float *restrict dst"));
+        assertTrue(jniC.contains("Java_org_lyntra_test_NaturalEnglish11_boost_1arrayNative"));
+        String standaloneC = LyntraCompiler.compileSourceToStandaloneC23("natural11.lyn", naturalSrc);
+        assertTrue(standaloneC.contains("lyntra_str_eq("));
+
+        // Verify Rust Borrow Checker still catches readonly mutation (E0502) & transfer move (E0382) in Natural English!
+        LyntraCompileException e502 = assertThrows(LyntraCompileException.class, () -> LyntraCompiler.parseAndCheck(
+                "ro_err.lyn",
+                "public define bad(items: readonly int[]) gives nothing {\n    set items[0] to 5\n}\n"));
+        assertEquals("E0502", e502.errorCode);
+
+        LyntraCompileException e382 = assertThrows(LyntraCompileException.class, () -> LyntraCompiler.parseAndCheck(
+                "tr_err.lyn",
+                "public define bad(owned items: int[]) gives int {\n    let moved_items be transfer items\n    give back items[0] + moved_items[0]\n}\n"));
+        assertEquals("E0382", e382.errorCode);
+
+        // Verify Formatter bugfix on `# deadbeef_comment {` (8 hex digits followed by `_` is a comment, NOT a color!)
+        String fmtComment = "public define main() gives nothing {\n# deadbeef_comment {\nsay('ok')\n}\n";
+        String formatted = LyntraFormatter.format(fmtComment);
+        assertTrue(formatted.endsWith("    say('ok')\n}\n"), formatted);
+    }
 }
