@@ -22,8 +22,10 @@ public final class LyntraRuntime {
     private static final AtomicLong LIVE_OFFHEAP_ALLOCS = new AtomicLong(0L);
     private static final AtomicLong TOTAL_OFFHEAP_ALLOCS = new AtomicLong(0L);
 
+    public static final int NATIVE_BATCH_THRESHOLD = 96;
     public static volatile boolean NATIVE_READY = false;
     private static volatile boolean nativeDispatchForcedOff = false;
+    private static volatile boolean nativeForceAllCalls = false;
 
     /** Lazy holder so pure safe Lyntra scripts never trigger sun.misc.Unsafe warnings on JDK 24+! */
     private static final class UnsafeHolder {
@@ -114,8 +116,15 @@ public final class LyntraRuntime {
 
     public static boolean isUnsafeAvailable() { return UnsafeHolder.UNSAFE != null; }
     public static boolean isNativeSiliconActive() { return NATIVE_READY && !nativeDispatchForcedOff; }
+    public static boolean shouldDispatchNativeScalar() { return NATIVE_READY && !nativeDispatchForcedOff && nativeForceAllCalls; }
+    public static boolean shouldDispatchNativeBatchChecked(int totalElements) {
+        if (!NATIVE_READY || nativeDispatchForcedOff) return false;
+        return nativeForceAllCalls || totalElements >= NATIVE_BATCH_THRESHOLD;
+    }
     public static void setNativeDispatchForcedOff(boolean off) { nativeDispatchForcedOff = off; }
+    public static void setNativeForceAllCalls(boolean force) { nativeForceAllCalls = force; }
     public static void setNativeReady(boolean ready) { NATIVE_READY = ready; }
+    public static boolean strEquals(String a, String b) { return a == null ? b == null : a.equals(b); }
     public static long getLiveOffHeapAllocCount() { return LIVE_OFFHEAP_ALLOCS.get(); }
     public static long getTotalOffHeapAllocCount() { return TOTAL_OFFHEAP_ALLOCS.get(); }
 
@@ -442,5 +451,77 @@ public final class LyntraRuntime {
         else if (hp < 5.0f) { r = x; g = 0.0f; b = chroma; }
         else { r = chroma; g = 0.0f; b = x; }
         return packAbgr((int) ((r + m) * 255.0f + 0.5f), (int) ((g + m) * 255.0f + 0.5f), (int) ((b + m) * 255.0f + 0.5f), 255);
+    }
+
+    // =========================================================================
+    // 8. Lyntra 1.1 Specialist Spatial, WyHash64, SWAR64 & 3D Lighting Intrinsics
+    // =========================================================================
+
+    private static int part1By1_16(int x) {
+        int v = x & 0xFFFF;
+        v = (v | (v << 8)) & 0x00FF00FF;
+        v = (v | (v << 4)) & 0x0F0F0F0F;
+        v = (v | (v << 2)) & 0x33333333;
+        v = (v | (v << 1)) & 0x55555555;
+        return v;
+    }
+
+    private static int part1By2_10(int x) {
+        int v = x & 0x3FF;
+        v = (v | (v << 16)) & 0x030000FF;
+        v = (v | (v << 8)) & 0x0300F00F;
+        v = (v | (v << 4)) & 0x030C30C3;
+        v = (v | (v << 2)) & 0x09249249;
+        return v;
+    }
+
+    public static int morton2d(int x, int z) {
+        return part1By1_16(x) | (part1By1_16(z) << 1);
+    }
+
+    public static int morton3d(int x, int y, int z) {
+        return part1By2_10(x) | (part1By2_10(z) << 1) | (part1By2_10(y) << 2);
+    }
+
+    public static long wyhash64(long a, long b) {
+        long x = a ^ 0xA0761D6478BD642FL;
+        long y = b ^ 0xE7037ED1A0B428DBL;
+        long r = x * y;
+        r ^= (r >>> 32);
+        r *= 0x8EBC6AF09C88C6E3L;
+        return r ^ (r >>> 32);
+    }
+
+    public static long swarFlood64(long word, long availMask) {
+        long expanded = word
+                | ((word << 1) & 0xFFFE_FFFE_FFFE_FFFEL)
+                | ((word >>> 1) & 0x7FFF_7FFF_7FFF_7FFFL)
+                | (word << 16)
+                | (word >>> 16);
+        return expanded & availMask;
+    }
+
+    public static float aoVertex(int side1, int side2, int corner) {
+        int s1 = side1 != 0 ? 1 : 0;
+        int s2 = side2 != 0 ? 1 : 0;
+        int c = corner != 0 ? 1 : 0;
+        int level = (s1 == 1 && s2 == 1) ? 0 : (3 - (s1 + s2 + c));
+        switch (level) {
+            case 0: return 0.25f;
+            case 1: return 0.50f;
+            case 2: return 0.75f;
+            default: return 1.00f;
+        }
+    }
+
+    public static float normalShade(float slopeDx, float slopeDz, float lightX, float lightY, float lightZ) {
+        float nx = -slopeDx * 0.25f;
+        float ny = 1.0f;
+        float nz = -slopeDz * 0.25f;
+        float invLen = (float) (1.0 / Math.sqrt((double) (nx * nx + ny * ny + nz * nz)));
+        float dot = (nx * lightX + ny * lightY + nz * lightZ) * invLen;
+        if (dot < 0.0f) dot = 0.0f;
+        float lit = 0.48f + 0.58f * dot;
+        return lit < 0.35f ? 0.35f : (lit > 1.15f ? 1.15f : lit);
     }
 }
