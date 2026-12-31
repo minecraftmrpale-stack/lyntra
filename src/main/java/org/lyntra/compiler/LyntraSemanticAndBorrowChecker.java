@@ -78,7 +78,13 @@ public final class LyntraSemanticAndBorrowChecker {
                 throw new LyntraCompileException("E0428", fileName, c.line, c.col, "Duplicate const '" + c.name + "'");
             }
             LyntraType vt = checkExpr(c.value, c.type);
-            if (!c.type.sameRuntimeType(vt)) {
+            if (c.type == null) {
+                if (vt == null || vt.isArray || vt.isStruct() || vt.base == BaseType.VOID) {
+                    throw new LyntraCompileException("E0308", fileName, c.line, c.col,
+                            "Constant '" + c.name + "' must be a scalar, color, enum, or text value, got " + vt);
+                }
+                c.type = vt;
+            } else if (!c.type.sameRuntimeType(vt)) {
                 throw new LyntraCompileException("E0308", fileName, c.line, c.col,
                         "Const '" + c.name + "' declared as " + c.type + " but initialized with " + vt);
             }
@@ -169,6 +175,16 @@ public final class LyntraSemanticAndBorrowChecker {
                             "Shift-assign amount must be i32, got " + st);
                 }
             } else {
+                if (!"=".equals(a.op)) {
+                    if (sym.type.isArray || !sym.type.base.isNumeric()) {
+                        throw new LyntraCompileException("E0308", fileName, a.line, a.col,
+                                "Compound assignment '" + a.op + "' requires numeric variable, got " + sym.type);
+                    }
+                    if (("&=".equals(a.op) || "|=".equals(a.op) || "^=".equals(a.op)) && !sym.type.base.isIntLike()) {
+                        throw new LyntraCompileException("E0308", fileName, a.line, a.col,
+                                "Bitwise assignment '" + a.op + "' requires integer variable, got " + sym.type);
+                    }
+                }
                 LyntraType valType = checkExpr(a.value, sym.type);
                 if (!sym.type.sameRuntimeType(valType)) {
                     throw new LyntraCompileException("E0308", fileName, a.line, a.col,
@@ -584,8 +600,15 @@ public final class LyntraSemanticAndBorrowChecker {
                 throw new LyntraCompileException("E0308", fileName, b.line, b.col,
                         "Binary '" + b.op + "' operand mismatch: " + lt + " vs " + rt);
             }
-            if ("==".equals(b.op) || "!=".equals(b.op) || "<".equals(b.op) || "<=".equals(b.op)
-                    || ">".equals(b.op) || ">=".equals(b.op)) {
+            if ("==".equals(b.op) || "!=".equals(b.op)) {
+                expr.resolvedType = LyntraType.prim(BaseType.BOOL);
+                return expr.resolvedType;
+            }
+            if ("<".equals(b.op) || "<=".equals(b.op) || ">".equals(b.op) || ">=".equals(b.op)) {
+                if (!lt.base.isNumeric() && lt.base != BaseType.PTR && lt.base != BaseType.ENUM) {
+                    throw new LyntraCompileException("E0308", fileName, b.line, b.col,
+                            "Ordering comparison '" + b.op + "' requires numeric, pointer, or enum operands, got " + lt);
+                }
                 expr.resolvedType = LyntraType.prim(BaseType.BOOL);
                 return expr.resolvedType;
             }
@@ -595,7 +618,15 @@ public final class LyntraSemanticAndBorrowChecker {
             }
             if (lt.base == BaseType.COLOR) {
                 throw new LyntraCompileException("E0308", fileName, b.line, b.col,
-                        "Direct arithmetic on 'color' is disallowed; use color_mix/color_shade/color_saturate or cast to i32");
+                        "Direct arithmetic on 'color' is disallowed; use color_mix/mix_colors, color_shade/shade_color, or cast to i32");
+            }
+            if (lt.base == BaseType.STR || lt.base == BaseType.BOOL) {
+                throw new LyntraCompileException("E0308", fileName, b.line, b.col,
+                        "Arithmetic/bitwise '" + b.op + "' is disallowed on " + lt);
+            }
+            if (("&".equals(b.op) || "|".equals(b.op) || "^".equals(b.op)) && !lt.base.isIntLike()) {
+                throw new LyntraCompileException("E0308", fileName, b.line, b.col,
+                        "Bitwise '" + b.op + "' requires integer operands, got " + lt);
             }
             expr.resolvedType = lt;
             return lt;
@@ -614,7 +645,7 @@ public final class LyntraSemanticAndBorrowChecker {
     }
 
     private LyntraType checkCall(CallExpr call) {
-        String n = call.name;
+        String n = LyntraIntrinsics.normalize(call.name);
         // ---- Safe Built-in Intrinsics ----
         if ("len".equals(n)) {
             expectArgCount(call, 1);
@@ -881,18 +912,64 @@ public final class LyntraSemanticAndBorrowChecker {
             return call.resolvedType = LyntraType.prim(BaseType.COLOR);
         }
 
-        // ---- Console I/O Intrinsics (`print` / `println`) ----
+        // ---- Console I/O Intrinsics (`print` / `println` / `say` / `show` / `write` — Variadic!) ----
         if ("println".equals(n) && call.args.isEmpty()) {
             return call.resolvedType = LyntraType.prim(BaseType.VOID);
         }
         if ("print".equals(n) || "println".equals(n)) {
-            expectArgCount(call, 1);
-            LyntraType argT = checkExpr(call.args.get(0), null);
-            if (argT.isArray || argT.isStruct() || argT.base == BaseType.VOID) {
-                throw new LyntraCompileException("E0308", fileName, call.line, call.col,
-                        n + "() supports scalar values, str, ptr, and color, got " + argT);
+            if (call.args.isEmpty()) {
+                expectArgCount(call, 1);
+            }
+            for (int i = 0; i < call.args.size(); i++) {
+                LyntraType argT = checkExpr(call.args.get(i), null);
+                if (argT.isArray || argT.isStruct() || argT.base == BaseType.VOID) {
+                    throw new LyntraCompileException("E0308", fileName, call.line, call.col,
+                            call.name + "() supports scalar values, text/str, pointer/ptr, and color, got " + argT);
+                }
             }
             return call.resolvedType = LyntraType.prim(BaseType.VOID);
+        }
+
+        // ---- Lyntra 1.1 Specialist Spatial, WyHash64, SWAR64 & 3D Lighting Intrinsics ----
+        if ("morton2d".equals(n)) {
+            expectArgCount(call, 2);
+            for (int i = 0; i < 2; i++) {
+                LyntraType t = checkExpr(call.args.get(i), LyntraType.prim(BaseType.I32));
+                if (t.isArray || t.base != BaseType.I32) throw new LyntraCompileException("E0308", fileName, call.line, call.col, call.name + " requires (int, int)");
+            }
+            return call.resolvedType = LyntraType.prim(BaseType.I32);
+        }
+        if ("morton3d".equals(n)) {
+            expectArgCount(call, 3);
+            for (int i = 0; i < 3; i++) {
+                LyntraType t = checkExpr(call.args.get(i), LyntraType.prim(BaseType.I32));
+                if (t.isArray || t.base != BaseType.I32) throw new LyntraCompileException("E0308", fileName, call.line, call.col, call.name + " requires (int, int, int)");
+            }
+            return call.resolvedType = LyntraType.prim(BaseType.I32);
+        }
+        if ("wyhash64".equals(n) || "swar_flood64".equals(n)) {
+            expectArgCount(call, 2);
+            for (int i = 0; i < 2; i++) {
+                LyntraType t = checkExpr(call.args.get(i), LyntraType.prim(BaseType.I64));
+                if (t.isArray || t.base != BaseType.I64) throw new LyntraCompileException("E0308", fileName, call.line, call.col, call.name + " requires (long, long)");
+            }
+            return call.resolvedType = LyntraType.prim(BaseType.I64);
+        }
+        if ("ao_vertex".equals(n)) {
+            expectArgCount(call, 3);
+            for (int i = 0; i < 3; i++) {
+                LyntraType t = checkExpr(call.args.get(i), LyntraType.prim(BaseType.I32));
+                if (t.isArray || t.base != BaseType.I32) throw new LyntraCompileException("E0308", fileName, call.line, call.col, call.name + " requires (int, int, int)");
+            }
+            return call.resolvedType = LyntraType.prim(BaseType.F32);
+        }
+        if ("normal_shade".equals(n)) {
+            expectArgCount(call, 5);
+            for (int i = 0; i < 5; i++) {
+                LyntraType t = checkExpr(call.args.get(i), LyntraType.prim(BaseType.F32));
+                if (t.isArray || t.base != BaseType.F32) throw new LyntraCompileException("E0308", fileName, call.line, call.col, call.name + " requires 5 float args");
+            }
+            return call.resolvedType = LyntraType.prim(BaseType.F32);
         }
 
         // ---- Unsafe Off-Heap / Arena / Raw-Pointer / Bounds-Unchecked Intrinsics (Rust E0133!) ----

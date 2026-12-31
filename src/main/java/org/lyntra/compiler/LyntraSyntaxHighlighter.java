@@ -3,14 +3,17 @@ package org.lyntra.compiler;
 import org.lyntra.compiler.LyntraLexer.Token;
 import org.lyntra.compiler.LyntraLexer.TokenKind;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * Lyntra 1.0 Built-in 24-Bit TrueColor ANSI Syntax Highlighter.
+ * Lyntra 1.1 Built-in 24-Bit TrueColor ANSI Syntax Highlighter.
  *
- * Renders `.lyn` source code with full IDE-grade syntax colors in terminals,
- * AND renders `#RRGGBB` / `#RRGGBBAA` / Minecraft `§0..§f` color literals
- * in their ACTUAL RGB swatch color!
+ * Renders `.lyn` source code (including Natural-English 1.1 syntax & annotations) with full
+ * IDE-grade syntax colors in terminals, AND renders `#RRGGBB` / `#RRGGBBAA` / Minecraft `§0..§f`
+ * color literals in their ACTUAL RGB swatch color!
  */
 public final class LyntraSyntaxHighlighter {
     private static final String RESET      = "\u001B[0m";
@@ -23,6 +26,16 @@ public final class LyntraSyntaxHighlighter {
     private static final String COMMENT    = "\u001B[38;2;127;132;142m"; // Muted Gray
     private static final String STR_CLR    = "\u001B[38;2;152;195;121m"; // Emerald Green
     private static final String IDENT_CLR  = "\u001B[38;2;220;223;228m"; // Soft White
+
+    private static final Set<String> SPOKEN_CONTEXT_CTRL = new HashSet<String>(Arrays.asList(
+            "from", "to", "below", "by", "times", "each", "voxel", "column", "section", "chunk",
+            "check", "inspect", "case", "default", "into", "give", "back"
+    ));
+    private static final Set<String> SPOKEN_CONTEXT_DECL = new HashSet<String>(Arrays.asList(
+            "gives", "returns", "be", "set", "increase", "decrease", "multiply", "divide", "modulo",
+            "is", "isnt", "equals", "does", "equal", "greater", "more", "above", "over",
+            "less", "fewer", "under", "at", "least", "most", "than", "exceeds"
+    ));
 
     private static final int[] MC_RGB = {
             0x000000, 0x0000AA, 0x00AA00, 0x00AAAA,
@@ -38,7 +51,12 @@ public final class LyntraSyntaxHighlighter {
         if (source == null || source.isEmpty()) {
             return "";
         }
-        List<Token> tokens = new LyntraLexer(fileName, source).tokenize();
+        List<Token> tokens;
+        try {
+            tokens = new LyntraLexer(fileName, source).tokenize();
+        } catch (LyntraCompileException ex) {
+            return source;
+        }
         String[] lines = source.split("\n", -1);
         StringBuilder out = new StringBuilder(source.length() * 2);
 
@@ -46,6 +64,7 @@ public final class LyntraSyntaxHighlighter {
         for (int lineNo = 1; lineNo <= lines.length; lineNo++) {
             String rawLine = lines[lineNo - 1];
             int cursor = 0;
+            boolean prevWasAt = false;
             while (tokIdx < tokens.size() && tokens.get(tokIdx).line == lineNo) {
                 Token t = tokens.get(tokIdx++);
                 if (t.kind == TokenKind.NEWLINE || t.kind == TokenKind.EOF) {
@@ -57,18 +76,20 @@ public final class LyntraSyntaxHighlighter {
                 }
                 int endCol;
                 if (t.kind == TokenKind.STRING_LIT) {
+                    char quote = startCol < rawLine.length() ? rawLine.charAt(startCol) : '"';
                     int p = Math.min(rawLine.length(), startCol + 1);
                     while (p < rawLine.length()) {
                         char ch = rawLine.charAt(p++);
                         if (ch == '\\' && p < rawLine.length()) { p++; continue; }
-                        if (ch == '"') break;
+                        if (ch == quote) break;
                     }
                     endCol = p;
                 } else {
                     endCol = Math.min(rawLine.length(), startCol + t.text.length());
                 }
                 String lexeme = rawLine.substring(Math.min(startCol, rawLine.length()), endCol);
-                out.append(colorizeToken(t, lexeme));
+                out.append(colorizeToken(t, lexeme, prevWasAt));
+                prevWasAt = (t.kind == TokenKind.AT);
                 cursor = endCol;
             }
             if (cursor < rawLine.length()) {
@@ -86,18 +107,23 @@ public final class LyntraSyntaxHighlighter {
         return out.toString();
     }
 
-    private static String colorizeToken(Token t, String lexeme) {
+    private static String colorizeToken(Token t, String lexeme, boolean prevWasAt) {
+        if (prevWasAt && t.kind == TokenKind.IDENT) {
+            return ANNOT_CLR + lexeme + RESET;
+        }
         switch (t.kind) {
             case COLOR_LIT:
                 return formatTrueColorLiteral(lexeme);
             case STRING_LIT:
                 return STR_CLR + lexeme + RESET;
-            case IF: case ELIF: case ELSE: case FOR: case FOR_SECTION: case FOR_CHUNK:
-            case IN: case RANGE: case WHILE: case MATCH: case RETURN: case BREAK:
-            case CONTINUE: case DEFER: case GO:
+            case IF: case UNLESS: case ELIF: case ELSE: case THEN:
+            case FOR: case REPEAT: case FOR_SECTION: case FOR_CHUNK:
+            case IN: case RANGE: case WHILE: case UNTIL: case MATCH:
+            case RETURN: case BREAK: case CONTINUE: case DEFER: case GO:
                 return KW_CTRL + lexeme + RESET;
             case MODULE: case PUB: case FN: case STRUCT: case ENUM: case CONST:
-            case LET: case MUT: case OWN: case MOVE: case UNSAFE: case SIZEOF: case OFFSETOF:
+            case LET: case VAR: case MUT: case OWN: case READONLY: case WRITABLE:
+            case MOVE: case UNSAFE: case SIZEOF: case OFFSETOF:
             case AND: case OR: case NOT:
                 return KW_DECL + lexeme + RESET;
             case TYPE_I8: case TYPE_I16: case TYPE_I32: case TYPE_I64:
@@ -111,6 +137,8 @@ public final class LyntraSyntaxHighlighter {
             case PIPE_GT: case FAT_ARROW: case ARROW: case WALRUS: case DOTDOT: case DOTDOT_EQ:
                 return OP_CLR + lexeme + RESET;
             case IDENT:
+                if (SPOKEN_CONTEXT_CTRL.contains(lexeme)) return KW_CTRL + lexeme + RESET;
+                if (SPOKEN_CONTEXT_DECL.contains(lexeme)) return KW_DECL + lexeme + RESET;
                 return IDENT_CLR + lexeme + RESET;
             default:
                 return lexeme;

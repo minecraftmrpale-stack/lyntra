@@ -124,19 +124,17 @@ public final class LyntraCli {
     private static int cmdNew(Path projectDir) throws IOException {
         Files.createDirectories(projectDir.resolve("src"));
         String projName = projectDir.getFileName().toString();
-        String toml = "[package]\nname = \"" + projName + "\"\nversion = \"0.1.0\"\nedition = \"2026\"\n";
-        String mainLyn = "# " + projName + " — Built with Lyntra 1.0\n"
-                + "const ACCENT: color = #DC2626\n"
-                + "const SKY: color = #78A7FF\n\n"
-                + "pub fn double_and_add(x: i32) -> i32 => x * 2 + 10\n\n"
-                + "pub fn main() -> void {\n"
-                + "    println(\"Hello from Lyntra 1.0!\")\n"
-                + "    let blended: color = color_mix(ACCENT, SKY, 0.5f)\n"
-                + "    print(\"Blended accent color: \")\n"
-                + "    println(blended)\n"
-                + "    let score := 16 |> double_and_add\n"
-                + "    print(\"Pipeline score: \")\n"
-                + "    println(score)\n"
+        String toml = "[package]\nname = \"" + projName + "\"\nversion = \"0.1.0\"\nedition = \"2026\"\nlyntra = \"1.1.0\"\n";
+        String mainLyn = "# " + projName + " — Built with Lyntra 1.1 (Natural English & Dual-Backend SIMD)\n"
+                + "constant ACCENT be #DC2626\n"
+                + "constant SKY    be #78A7FF\n\n"
+                + "public define double_and_add(x: int) gives int => x * 2 + 10\n\n"
+                + "public define main() gives nothing {\n"
+                + "    say(\"Hello from Lyntra 1.1!\")\n"
+                + "    let blended be mix_colors(ACCENT, SKY, 0.5f)\n"
+                + "    say(\"Blended accent color: \", blended)\n"
+                + "    let score be 16 into double_and_add\n"
+                + "    when score is at least 40 then say(\"Pipeline score: \", score)\n"
                 + "}\n";
         Files.write(projectDir.resolve("lyntra.toml"), toml.getBytes(StandardCharsets.UTF_8));
         Files.write(projectDir.resolve("src/main.lyn"), mainLyn.getBytes(StandardCharsets.UTF_8));

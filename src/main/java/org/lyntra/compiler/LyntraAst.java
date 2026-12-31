@@ -240,13 +240,19 @@ public final class LyntraAst {
     }
 
     public static final class ConstDecl {
+        public final boolean isPublic;
         public final String name;
-        public final LyntraType type;
+        public LyntraType type; // optional in syntax (`constant X be 10`); resolved during type-check
         public final Expr value;
         public final int line;
         public final int col;
 
         public ConstDecl(String name, LyntraType type, Expr value, int line, int col) {
+            this(true, name, type, value, line, col);
+        }
+
+        public ConstDecl(boolean isPublic, String name, LyntraType type, Expr value, int line, int col) {
+            this.isPublic = isPublic;
             this.name = name;
             this.type = type;
             this.value = value;
@@ -279,6 +285,7 @@ public final class LyntraAst {
         public final BlockStmt body;
         public final List<Annotation> annotations;
         public final boolean isNative;
+        public final boolean isHotC2;
         public final boolean isSimd;
         public final boolean isInline;
         public final boolean isBoundsUnchecked;
@@ -302,16 +309,18 @@ public final class LyntraAst {
             this.returnType = returnType;
             this.body = body;
             this.annotations = annotations != null ? annotations : Collections.<Annotation>emptyList();
-            boolean nat = false, simd = false, inl = false, bu = false;
+            boolean nat = false, hotC2 = false, simd = false, inl = false, bu = false;
             int uf = 1;
             for (Annotation a : this.annotations) {
                 if ("native".equals(a.name)) nat = true;
+                else if ("hot_c2".equals(a.name) || "fast_jvm".equals(a.name)) hotC2 = true;
                 else if ("simd".equals(a.name)) simd = true;
                 else if ("inline".equals(a.name)) inl = true;
                 else if ("bounds_unchecked".equals(a.name)) bu = true;
                 else if ("unroll".equals(a.name) && a.intArg > 1) uf = Math.min(8, a.intArg);
             }
             this.isNative = nat;
+            this.isHotC2 = hotC2;
             this.isSimd = simd;
             this.isInline = inl;
             this.isBoundsUnchecked = bu;

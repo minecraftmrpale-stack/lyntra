@@ -6,20 +6,26 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Lyntra 1.0 ("JVM-Breaker Edition") Lexer — Java + Python + Rust + Go Fusion.
+ * Lyntra 1.1 ("Natural English & JVM-Breaker Edition") Lexer — Spoken English + Java + Python + Rust + Go Fusion.
  *
  * Supports:
+ *  - Natural Spoken English (1.1): public, define/function, constant, record, choice, var, mutable/changeable,
+ *             readonly/shared, writable, owned, transfer, lowlevel/unchecked, cleanup/later, background/spawn,
+ *             when, unless, otherwise, then, repeat, until, stop, skip, yes/no, byte/short/int/integer/number/
+ *             long/float/decimal/double/boolean/pointer/address/colour/text/string/nothing, plus contextual
+ *             spoken phrases (`gives`/`returns`, `be`, `set x to y`, `increase x by y`, `is at least`, `into`, etc.)!
  *  - Java   : module/package names, pub visibility, verified Java 8+ JVM .class target
- *  - Python : zero semicolons, def, elif, and/or/not, range(a,b,step), a if c else b, True/False, # comments
+ *  - Python : zero semicolons, def, elif, and/or/not, range(a,b,step), a if c else b, True/False, # comments, '...' & "..."
  *  - Rust   : fn, struct, enum, unsafe, let, mut, own, move, &/&mut borrows, match, =>, ->, .., ..=,
- *             i8/i16/i32/i64/f32/f64/bool/ptr, sizeof/offsetof, 0x/0b literals, @native/@simd/@unroll/@bounds_unchecked
+ *             i8/i16/i32/i64/f32/f64/bool/ptr, sizeof/offsetof, 0x/0b literals, @native/@hot_c2/@simd/@unroll/@bounds_unchecked
  *  - Go     : := walrus type inference, defer LIFO finalizers, go concurrent spawn, // comments
  */
 public final class LyntraLexer {
     public enum TokenKind {
         // Keywords
-        MODULE, CONST, STRUCT, ENUM, UNSAFE, PUB, FN, LET, MUT, OWN, MOVE, DEFER, MATCH,
-        IF, ELIF, ELSE, FOR, FOR_SECTION, FOR_CHUNK, IN, RANGE, WHILE, BREAK, CONTINUE, RETURN, GO,
+        MODULE, CONST, STRUCT, ENUM, UNSAFE, PUB, FN, LET, VAR, MUT, OWN, READONLY, WRITABLE, MOVE, DEFER, MATCH,
+        IF, UNLESS, ELIF, ELSE, THEN, FOR, REPEAT, FOR_SECTION, FOR_CHUNK, IN, RANGE, WHILE, UNTIL,
+        BREAK, CONTINUE, RETURN, GO,
         AND, OR, NOT, TRUE, FALSE, SIZEOF, OFFSETOF,
         // Primitive type keywords
         TYPE_I8, TYPE_I16, TYPE_I32, TYPE_I64, TYPE_F32, TYPE_F64, TYPE_BOOL, TYPE_PTR, TYPE_COLOR, TYPE_STR, TYPE_VOID,
@@ -29,7 +35,7 @@ public final class LyntraLexer {
         AT, LPAREN, RPAREN, LBRACE, RBRACE, LBRACKET, RBRACKET,
         COMMA, COLON, SEMI, DOT, DOTDOT, DOTDOT_EQ, ARROW, FAT_ARROW, PIPE_GT, WALRUS,
         PLUS, MINUS, STAR, SLASH, PERCENT,
-        PLUS_EQ, MINUS_EQ, STAR_EQ, SLASH_EQ,
+        PLUS_EQ, MINUS_EQ, STAR_EQ, SLASH_EQ, PERCENT_EQ,
         AMP_EQ, PIPE_EQ, CARET_EQ, SHL_EQ, SHR_EQ, USHR_EQ,
         AMP, PIPE, CARET, TILDE, BANG,
         SHL, SHR, USHR,
@@ -61,55 +67,110 @@ public final class LyntraLexer {
     private static final Map<String, TokenKind> KEYWORDS = new HashMap<String, TokenKind>();
 
     static {
+        // Module & Top-level Declarations (Traditional + Natural English 1.1)
         KEYWORDS.put("module", TokenKind.MODULE);
         KEYWORDS.put("package", TokenKind.MODULE);
         KEYWORDS.put("const", TokenKind.CONST);
+        KEYWORDS.put("constant", TokenKind.CONST);
         KEYWORDS.put("struct", TokenKind.STRUCT);
+        KEYWORDS.put("record", TokenKind.STRUCT);
         KEYWORDS.put("enum", TokenKind.ENUM);
+        KEYWORDS.put("choice", TokenKind.ENUM);
         KEYWORDS.put("unsafe", TokenKind.UNSAFE);
+        KEYWORDS.put("lowlevel", TokenKind.UNSAFE);
+        KEYWORDS.put("unchecked", TokenKind.UNSAFE);
         KEYWORDS.put("pub", TokenKind.PUB);
+        KEYWORDS.put("public", TokenKind.PUB);
         KEYWORDS.put("fn", TokenKind.FN);
         KEYWORDS.put("def", TokenKind.FN);
         KEYWORDS.put("func", TokenKind.FN);
+        KEYWORDS.put("function", TokenKind.FN);
+        KEYWORDS.put("define", TokenKind.FN);
+
+        // Bindings, Mutability & Ownership
         KEYWORDS.put("let", TokenKind.LET);
+        KEYWORDS.put("var", TokenKind.VAR);
         KEYWORDS.put("mut", TokenKind.MUT);
+        KEYWORDS.put("mutable", TokenKind.MUT);
+        KEYWORDS.put("changeable", TokenKind.MUT);
         KEYWORDS.put("own", TokenKind.OWN);
+        KEYWORDS.put("owned", TokenKind.OWN);
+        KEYWORDS.put("readonly", TokenKind.READONLY);
+        KEYWORDS.put("shared", TokenKind.READONLY);
+        KEYWORDS.put("writable", TokenKind.WRITABLE);
         KEYWORDS.put("move", TokenKind.MOVE);
+        KEYWORDS.put("transfer", TokenKind.MOVE);
         KEYWORDS.put("defer", TokenKind.DEFER);
+        KEYWORDS.put("cleanup", TokenKind.DEFER);
+        KEYWORDS.put("later", TokenKind.DEFER);
         KEYWORDS.put("match", TokenKind.MATCH);
+
+        // Control Flow & Loops (Traditional + Spoken English 1.1)
         KEYWORDS.put("if", TokenKind.IF);
+        KEYWORDS.put("when", TokenKind.IF);
+        KEYWORDS.put("unless", TokenKind.UNLESS);
         KEYWORDS.put("elif", TokenKind.ELIF);
         KEYWORDS.put("else", TokenKind.ELSE);
+        KEYWORDS.put("otherwise", TokenKind.ELSE);
+        KEYWORDS.put("then", TokenKind.THEN);
         KEYWORDS.put("for", TokenKind.FOR);
+        KEYWORDS.put("repeat", TokenKind.REPEAT);
         KEYWORDS.put("for_section", TokenKind.FOR_SECTION);
         KEYWORDS.put("for_chunk", TokenKind.FOR_CHUNK);
         KEYWORDS.put("in", TokenKind.IN);
         KEYWORDS.put("range", TokenKind.RANGE);
         KEYWORDS.put("while", TokenKind.WHILE);
+        KEYWORDS.put("until", TokenKind.UNTIL);
         KEYWORDS.put("break", TokenKind.BREAK);
+        KEYWORDS.put("stop", TokenKind.BREAK);
         KEYWORDS.put("continue", TokenKind.CONTINUE);
+        KEYWORDS.put("skip", TokenKind.CONTINUE);
         KEYWORDS.put("return", TokenKind.RETURN);
         KEYWORDS.put("go", TokenKind.GO);
+        KEYWORDS.put("background", TokenKind.GO);
+        KEYWORDS.put("spawn", TokenKind.GO);
+
+        // Logical & Literals
         KEYWORDS.put("and", TokenKind.AND);
         KEYWORDS.put("or", TokenKind.OR);
         KEYWORDS.put("not", TokenKind.NOT);
         KEYWORDS.put("true", TokenKind.TRUE);
         KEYWORDS.put("True", TokenKind.TRUE);
+        KEYWORDS.put("yes", TokenKind.TRUE);
         KEYWORDS.put("false", TokenKind.FALSE);
         KEYWORDS.put("False", TokenKind.FALSE);
+        KEYWORDS.put("no", TokenKind.FALSE);
         KEYWORDS.put("sizeof", TokenKind.SIZEOF);
         KEYWORDS.put("offsetof", TokenKind.OFFSETOF);
+
+        // Types (Hardware + Spoken English 1.1)
         KEYWORDS.put("i8", TokenKind.TYPE_I8);
+        KEYWORDS.put("byte", TokenKind.TYPE_I8);
         KEYWORDS.put("i16", TokenKind.TYPE_I16);
+        KEYWORDS.put("short", TokenKind.TYPE_I16);
         KEYWORDS.put("i32", TokenKind.TYPE_I32);
+        KEYWORDS.put("int", TokenKind.TYPE_I32);
+        KEYWORDS.put("integer", TokenKind.TYPE_I32);
+        KEYWORDS.put("number", TokenKind.TYPE_I32);
         KEYWORDS.put("i64", TokenKind.TYPE_I64);
+        KEYWORDS.put("long", TokenKind.TYPE_I64);
         KEYWORDS.put("f32", TokenKind.TYPE_F32);
+        KEYWORDS.put("float", TokenKind.TYPE_F32);
+        KEYWORDS.put("decimal", TokenKind.TYPE_F32);
         KEYWORDS.put("f64", TokenKind.TYPE_F64);
+        KEYWORDS.put("double", TokenKind.TYPE_F64);
         KEYWORDS.put("bool", TokenKind.TYPE_BOOL);
+        KEYWORDS.put("boolean", TokenKind.TYPE_BOOL);
         KEYWORDS.put("ptr", TokenKind.TYPE_PTR);
+        KEYWORDS.put("pointer", TokenKind.TYPE_PTR);
+        KEYWORDS.put("address", TokenKind.TYPE_PTR);
         KEYWORDS.put("color", TokenKind.TYPE_COLOR);
+        KEYWORDS.put("colour", TokenKind.TYPE_COLOR);
         KEYWORDS.put("str", TokenKind.TYPE_STR);
+        KEYWORDS.put("text", TokenKind.TYPE_STR);
+        KEYWORDS.put("string", TokenKind.TYPE_STR);
         KEYWORDS.put("void", TokenKind.TYPE_VOID);
+        KEYWORDS.put("nothing", TokenKind.TYPE_VOID);
         KEYWORDS.put("_", TokenKind.UNDERSCORE);
     }
 
@@ -139,7 +200,7 @@ public final class LyntraLexer {
                 advance();
                 continue;
             }
-            // Lyntra 1.0 Native Hex Color Literal (#RRGGBB or #RRGGBBAA) — disambiguated from Python '#' comments!
+            // Native Hex Color Literal (#RRGGBB or #RRGGBBAA) — disambiguated from Python '#' comments!
             if (c == '#') {
                 int hexLen = countHexColorDigits();
                 if (hexLen == 6 || hexLen == 8) {
@@ -154,7 +215,7 @@ public final class LyntraLexer {
                 }
                 continue;
             }
-            // Lyntra 1.0 Native Minecraft Section-Sign Color Literal (§0..§f, e.g. §6 Gold, §b Aqua)!
+            // Native Minecraft Section-Sign Color Literal (§0..§f, e.g. §6 Gold, §b Aqua)!
             if (c == '\u00A7' && isHexDigit(peek(1)) && !isIdentPart(peek(2))) {
                 int sl = line, sc = col;
                 int start = pos;
@@ -194,9 +255,9 @@ public final class LyntraLexer {
             int sl = line;
             int sc = col;
 
-            // String literal "..." with escape sequences
-            if (c == '"') {
-                out.add(lexString(sl, sc));
+            // String literal "..." or '...' with escape sequences
+            if (c == '"' || c == '\'') {
+                out.add(lexString(c, sl, sc));
                 continue;
             }
 
@@ -256,6 +317,7 @@ public final class LyntraLexer {
             if (c == '-' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.MINUS_EQ, "-=", sl, sc)); continue; }
             if (c == '*' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.STAR_EQ, "*=", sl, sc)); continue; }
             if (c == '/' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.SLASH_EQ, "/=", sl, sc)); continue; }
+            if (c == '%' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.PERCENT_EQ, "%=", sl, sc)); continue; }
             if (c == '&' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.AMP_EQ, "&=", sl, sc)); continue; }
             if (c == '|' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.PIPE_EQ, "|=", sl, sc)); continue; }
             if (c == '^' && n1 == '=') { advance(); advance(); out.add(new Token(TokenKind.CARET_EQ, "^=", sl, sc)); continue; }
@@ -303,12 +365,12 @@ public final class LyntraLexer {
         return out;
     }
 
-    private Token lexString(int sl, int sc) {
-        advance(); // opening '"'
+    private Token lexString(char quote, int sl, int sc) {
+        advance(); // opening '"' or '\''
         StringBuilder sb = new StringBuilder();
         while (pos < len) {
             char ch = src.charAt(pos);
-            if (ch == '"') {
+            if (ch == quote) {
                 advance();
                 return new Token(TokenKind.STRING_LIT, sb.toString(), sl, sc);
             }
@@ -323,6 +385,7 @@ public final class LyntraLexer {
                 else if (esc == 'r') sb.append('\r');
                 else if (esc == 't') sb.append('\t');
                 else if (esc == '"') sb.append('"');
+                else if (esc == '\'') sb.append('\'');
                 else if (esc == '\\') sb.append('\\');
                 else sb.append(esc);
             } else {

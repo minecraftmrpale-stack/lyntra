@@ -23,7 +23,7 @@ import java.util.Map;
  *     -> Backend 2: LyntraNativeCEmitter (ISO C23 Multi-ISA SIMD JNI libraries OR standalone native executables!)
  */
 public final class LyntraCompiler {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
 
     private LyntraCompiler() {
     }

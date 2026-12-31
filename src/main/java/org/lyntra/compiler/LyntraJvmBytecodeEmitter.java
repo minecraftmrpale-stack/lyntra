@@ -102,11 +102,29 @@ public final class LyntraJvmBytecodeEmitter {
         ctor.visitMaxs(0, 0);
         ctor.visitEnd();
 
-        // Constants as public static final fields
+        // Constants as static final fields (compile-time literals in ConstantValue; computed constants in <clinit>)
+        List<ConstDecl> dynamicConsts = new ArrayList<ConstDecl>();
         for (ConstDecl c : module.consts) {
             Object constantVal = evalConstValue(c);
             cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
                     c.name, c.type.jvmDescriptor(), null, constantVal).visitEnd();
+            if (constantVal == null) {
+                dynamicConsts.add(c);
+            }
+        }
+        if (!dynamicConsts.isEmpty()) {
+            MethodVisitor clinit = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+            clinit.visitCode();
+            FnEmitCtx cctx = new FnEmitCtx(new FnDecl(false, "<clinit>",
+                    new ArrayList<Param>(0), LyntraType.prim(BaseType.VOID),
+                    new BlockStmt(new ArrayList<Stmt>(0), 1, 1), new ArrayList<Annotation>(0), 1, 1), clinit);
+            for (ConstDecl dc : dynamicConsts) {
+                emitExpr(cctx, dc.value);
+                clinit.visitFieldInsn(Opcodes.PUTSTATIC, internalName, dc.name, dc.type.jvmDescriptor());
+            }
+            clinit.visitInsn(Opcodes.RETURN);
+            clinit.visitMaxs(0, 0);
+            clinit.visitEnd();
         }
 
         // Enum constants exposed as public static final int fields `<EnumName>_<Variant>`
@@ -161,12 +179,51 @@ public final class LyntraJvmBytecodeEmitter {
         // 2. Verified Java 8 JVM bytecode implementation (package-private/public fallback)
         emitFunctionBody(cw, fn, jvmMethodName, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC);
 
-        // 3. Zero-overhead dispatcher: Native Multi-ISA Silicon if active, else JVM bytecode
         int acc = Opcodes.ACC_STATIC | (fn.isPublic ? Opcodes.ACC_PUBLIC : 0);
+        // @hot_c2 / @fast_jvm: emit zero-branch direct HotSpot C2 body on primary entrypoint!
+        if (fn.isHotC2) {
+            emitFunctionBody(cw, fn, fn.name, acc);
+            return;
+        }
+
+        // 3. Smart Cost-Model Tiered Dispatcher:
+        //    - ptr kernels -> direct native when loaded (0 JNI pinning)
+        //    - array kernels -> native SIMD when total elements >= 96, else C2 inline
+        //    - scalar kernels -> C2 inline by default (unless forceAllCalls enabled)
         MethodVisitor mv = cw.visitMethod(acc, fn.name, desc, null, null);
         mv.visitCode();
         Label jvmFallback = new Label();
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "isNativeSiliconActive", "()Z", false);
+        boolean hasPtrParam = false;
+        List<Integer> arrayParamSlots = new ArrayList<Integer>();
+        int probeSlot = 0;
+        for (Param p : fn.params) {
+            if (p.type.isArray) arrayParamSlots.add(Integer.valueOf(probeSlot));
+            else if (p.type.base == BaseType.PTR) hasPtrParam = true;
+            probeSlot += p.type.isWideSlot() ? 2 : 1;
+        }
+        if (hasPtrParam) {
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "isNativeSiliconActive", "()Z", false);
+        } else if (!arrayParamSlots.isEmpty()) {
+            boolean firstArr = true;
+            for (int i = 0; i < arrayParamSlots.size(); i++) {
+                int aSlot = arrayParamSlots.get(i).intValue();
+                Label nullArr = new Label();
+                Label afterLen = new Label();
+                mv.visitVarInsn(Opcodes.ALOAD, aSlot);
+                mv.visitJumpInsn(Opcodes.IFNULL, nullArr);
+                mv.visitVarInsn(Opcodes.ALOAD, aSlot);
+                mv.visitInsn(Opcodes.ARRAYLENGTH);
+                mv.visitJumpInsn(Opcodes.GOTO, afterLen);
+                mv.visitLabel(nullArr);
+                mv.visitInsn(Opcodes.ICONST_0);
+                mv.visitLabel(afterLen);
+                if (!firstArr) mv.visitInsn(Opcodes.IADD);
+                firstArr = false;
+            }
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "shouldDispatchNativeBatchChecked", "(I)Z", false);
+        } else {
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "shouldDispatchNativeScalar", "()Z", false);
+        }
         mv.visitJumpInsn(Opcodes.IFEQ, jvmFallback);
 
         int slot = 0;
@@ -204,10 +261,14 @@ public final class LyntraJvmBytecodeEmitter {
         if (v instanceof FloatLitExpr) {
             double val = ((FloatLitExpr) v).rawValue;
             if (neg) val = -val;
-            return c.type.base == BaseType.F32 ? Float.valueOf((float) val) : Double.valueOf(val);
+            if (c.type.base == BaseType.F32) return Float.valueOf((float) val);
+            return Double.valueOf(val);
         }
         if (v instanceof BoolLitExpr) {
             return Integer.valueOf(((BoolLitExpr) v).value ? 1 : 0);
+        }
+        if (v instanceof StringLitExpr && c.type.base == BaseType.STR) {
+            return ((StringLitExpr) v).value;
         }
         return null;
     }
@@ -924,7 +985,7 @@ public final class LyntraJvmBytecodeEmitter {
 
     private void emitCall(FnEmitCtx ctx, CallExpr call) {
         MethodVisitor mv = ctx.mv;
-        String n = call.name;
+        String n = LyntraIntrinsics.normalize(call.name);
         List<Expr> a = call.args;
 
         if ("len".equals(n)) {
@@ -1240,18 +1301,52 @@ public final class LyntraJvmBytecodeEmitter {
             return;
         }
         if ("print".equals(n) || "println".equals(n)) {
-            Expr arg = a.get(0);
-            emitExpr(ctx, arg);
-            BaseType bt = arg.resolvedType.base;
-            String pfx = "println".equals(n) ? "println" : "print";
-            if (bt == BaseType.STR) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Str", "(Ljava/lang/String;)V", false);
-            else if (bt == BaseType.COLOR) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Color", "(I)V", false);
-            else if (bt == BaseType.BOOL) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Bool", "(Z)V", false);
-            else if (bt == BaseType.PTR) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Ptr", "(J)V", false);
-            else if (bt == BaseType.I64) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "I64", "(J)V", false);
-            else if (bt == BaseType.F32) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "F32", "(F)V", false);
-            else if (bt == BaseType.F64) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "F64", "(D)V", false);
-            else mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "I32", "(I)V", false);
+            boolean endWithNewline = "println".equals(n);
+            for (int i = 0; i < a.size(); i++) {
+                Expr arg = a.get(i);
+                emitExpr(ctx, arg);
+                BaseType bt = arg.resolvedType.base;
+                boolean isLast = (i == a.size() - 1);
+                String pfx = (endWithNewline && isLast) ? "println" : "print";
+                if (bt == BaseType.STR) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Str", "(Ljava/lang/String;)V", false);
+                else if (bt == BaseType.COLOR) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Color", "(I)V", false);
+                else if (bt == BaseType.BOOL) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Bool", "(Z)V", false);
+                else if (bt == BaseType.PTR) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "Ptr", "(J)V", false);
+                else if (bt == BaseType.I64) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "I64", "(J)V", false);
+                else if (bt == BaseType.F32) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "F32", "(F)V", false);
+                else if (bt == BaseType.F64) mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "F64", "(D)V", false);
+                else mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, pfx + "I32", "(I)V", false);
+            }
+            return;
+        }
+        if ("morton2d".equals(n)) {
+            emitExpr(ctx, a.get(0)); emitExpr(ctx, a.get(1));
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "morton2d", "(II)I", false);
+            return;
+        }
+        if ("morton3d".equals(n)) {
+            emitExpr(ctx, a.get(0)); emitExpr(ctx, a.get(1)); emitExpr(ctx, a.get(2));
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "morton3d", "(III)I", false);
+            return;
+        }
+        if ("wyhash64".equals(n)) {
+            emitExpr(ctx, a.get(0)); emitExpr(ctx, a.get(1));
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "wyhash64", "(JJ)J", false);
+            return;
+        }
+        if ("swar_flood64".equals(n)) {
+            emitExpr(ctx, a.get(0)); emitExpr(ctx, a.get(1));
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "swarFlood64", "(JJ)J", false);
+            return;
+        }
+        if ("ao_vertex".equals(n)) {
+            emitExpr(ctx, a.get(0)); emitExpr(ctx, a.get(1)); emitExpr(ctx, a.get(2));
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "aoVertex", "(III)F", false);
+            return;
+        }
+        if ("normal_shade".equals(n)) {
+            for (int i = 0; i < 5; i++) emitExpr(ctx, a.get(i));
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "normalShade", "(FFFFF)F", false);
             return;
         }
         if ("ptr_add".equals(n)) {
@@ -1396,6 +1491,15 @@ public final class LyntraJvmBytecodeEmitter {
     }
 
     private static void emitCompare(MethodVisitor mv, String op, BaseType bt) {
+        if (bt == BaseType.STR) {
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME_INTERNAL, "strEquals",
+                    "(Ljava/lang/String;Ljava/lang/String;)Z", false);
+            if ("!=".equals(op)) {
+                mv.visitInsn(Opcodes.ICONST_1);
+                mv.visitInsn(Opcodes.IXOR);
+            }
+            return;
+        }
         Label trueLbl = new Label();
         Label endLbl = new Label();
         if (bt.isInt32Jvm() || bt == BaseType.BOOL) {

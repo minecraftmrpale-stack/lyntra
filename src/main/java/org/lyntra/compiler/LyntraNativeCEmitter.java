@@ -228,6 +228,60 @@ public final class LyntraNativeCEmitter {
         sb.append("}\n");
         sb.append("static inline void lyntra_arena_reset(int64_t mark) {\n");
         sb.append("    if (mark >= 0 && mark <= lyntra_c_arena_off) lyntra_c_arena_off = mark;\n");
+        sb.append("}\n");
+        sb.append("static inline void lyntra_print_color(int32_t c, int nl) {\n");
+        sb.append("    int r = c & 255, g = ((uint32_t)c >> 8) & 255, b = ((uint32_t)c >> 16) & 255, a = ((uint32_t)c >> 24) & 255;\n");
+        sb.append("    if (a == 255) printf(\"#%02X%02X%02X%s\", r, g, b, nl ? \"\\n\" : \"\");\n");
+        sb.append("    else printf(\"#%02X%02X%02X%02X%s\", r, g, b, a, nl ? \"\\n\" : \"\");\n");
+        sb.append("}\n");
+        sb.append("static inline int32_t lyntra_str_eq(const char *a, const char *b) {\n");
+        sb.append("    if (a == b) return 1;\n");
+        sb.append("    if (!a || !b) return 0;\n");
+        sb.append("    return strcmp(a, b) == 0 ? 1 : 0;\n");
+        sb.append("}\n");
+        sb.append("static inline uint32_t lyntra_part1by1_16(uint32_t x) {\n");
+        sb.append("    uint32_t v = x & 0xFFFFu;\n");
+        sb.append("    v = (v | (v << 8)) & 0x00FF00FFu;\n");
+        sb.append("    v = (v | (v << 4)) & 0x0F0F0F0Fu;\n");
+        sb.append("    v = (v | (v << 2)) & 0x33333333u;\n");
+        sb.append("    v = (v | (v << 1)) & 0x55555555u;\n");
+        sb.append("    return v;\n");
+        sb.append("}\n");
+        sb.append("static inline uint32_t lyntra_part1by2_10(uint32_t x) {\n");
+        sb.append("    uint32_t v = x & 0x3FFu;\n");
+        sb.append("    v = (v | (v << 16)) & 0x030000FFu;\n");
+        sb.append("    v = (v | (v << 8)) & 0x0300F00Fu;\n");
+        sb.append("    v = (v | (v << 4)) & 0x030C30C3u;\n");
+        sb.append("    v = (v | (v << 2)) & 0x09249249u;\n");
+        sb.append("    return v;\n");
+        sb.append("}\n");
+        sb.append("static inline int32_t lyntra_morton2d(int32_t x, int32_t z) { return (int32_t)(lyntra_part1by1_16((uint32_t)x) | (lyntra_part1by1_16((uint32_t)z) << 1)); }\n");
+        sb.append("static inline int32_t lyntra_morton3d(int32_t x, int32_t y, int32_t z) { return (int32_t)(lyntra_part1by2_10((uint32_t)x) | (lyntra_part1by2_10((uint32_t)z) << 1) | (lyntra_part1by2_10((uint32_t)y) << 2)); }\n");
+        sb.append("static inline int64_t lyntra_wyhash64(int64_t a, int64_t b) {\n");
+        sb.append("    uint64_t x = (uint64_t)a ^ 0xA0761D6478BD642FULL;\n");
+        sb.append("    uint64_t y = (uint64_t)b ^ 0xE7037ED1A0B428DBULL;\n");
+        sb.append("    uint64_t r = x * y;\n");
+        sb.append("    r ^= (r >> 32);\n");
+        sb.append("    r *= 0x8EBC6AF09C88C6E3ULL;\n");
+        sb.append("    return (int64_t)(r ^ (r >> 32));\n");
+        sb.append("}\n");
+        sb.append("static inline int64_t lyntra_swar_flood64(int64_t word, int64_t avail) {\n");
+        sb.append("    uint64_t w = (uint64_t)word;\n");
+        sb.append("    uint64_t exp = w | ((w << 1) & 0xFFFEFFFEFFFEFFFEULL) | ((w >> 1) & 0x7FFF7FFF7FFF7FFFULL) | (w << 16) | (w >> 16);\n");
+        sb.append("    return (int64_t)(exp & (uint64_t)avail);\n");
+        sb.append("}\n");
+        sb.append("static inline float lyntra_ao_vertex(int32_t side1, int32_t side2, int32_t corner) {\n");
+        sb.append("    int s1 = side1 != 0 ? 1 : 0, s2 = side2 != 0 ? 1 : 0, c = corner != 0 ? 1 : 0;\n");
+        sb.append("    int lvl = (s1 && s2) ? 0 : (3 - (s1 + s2 + c));\n");
+        sb.append("    return lvl == 0 ? 0.25f : (lvl == 1 ? 0.50f : (lvl == 2 ? 0.75f : 1.00f));\n");
+        sb.append("}\n");
+        sb.append("static inline float lyntra_normal_shade(float dx, float dz, float lx, float ly, float lz) {\n");
+        sb.append("    float nx = -dx * 0.25f, ny = 1.0f, nz = -dz * 0.25f;\n");
+        sb.append("    float inv = 1.0f / sqrtf(nx * nx + ny * ny + nz * nz);\n");
+        sb.append("    float dot = (nx * lx + ny * ly + nz * lz) * inv;\n");
+        sb.append("    if (dot < 0.0f) dot = 0.0f;\n");
+        sb.append("    float lit = 0.48f + 0.58f * dot;\n");
+        sb.append("    return lit < 0.35f ? 0.35f : (lit > 1.15f ? 1.15f : lit);\n");
         sb.append("}\n\n");
 
         int modIndex = 0;
@@ -242,15 +296,14 @@ public final class LyntraNativeCEmitter {
         String base = emitUnifiedC23File(java.util.Collections.<ModuleNode>emptyList());
         StringBuilder sb = new StringBuilder(base.length() + 4096);
         sb.append(base);
-        sb.append("static inline void lyntra_print_color(int32_t c, int nl) {\n");
-        sb.append("    int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = (c >> 24) & 255;\n");
-        sb.append("    if (a == 255) printf(\"#%02X%02X%02X%s\", r, g, b, nl ? \"\\n\" : \"\");\n");
-        sb.append("    else printf(\"#%02X%02X%02X%02X%s\", r, g, b, a, nl ? \"\\n\" : \"\");\n");
-        sb.append("}\n\n");
 
         String prefix = "lm0_";
         for (ConstDecl c : mod.consts) {
-            sb.append("static const ").append(cType(c.type, prefix)).append(" ").append(prefix).append(c.name)
+            if (!isCCompileTimeConst(c.value)) {
+                continue;
+            }
+            String declType = c.type.base == BaseType.STR ? "const char *const" : ("const " + cType(c.type, prefix));
+            sb.append("static ").append(declType).append(" ").append(prefix).append(c.name)
                     .append(" = ").append(emitExpr(c.value, prefix, mod, null)).append(";\n");
         }
         for (StructDecl sd : mod.structs) {
@@ -297,7 +350,11 @@ public final class LyntraNativeCEmitter {
 
         // Constants
         for (ConstDecl c : mod.consts) {
-            sb.append("static const ").append(cType(c.type, prefix)).append(" ").append(prefix).append(c.name)
+            if (!isCCompileTimeConst(c.value)) {
+                continue;
+            }
+            String declType = c.type.base == BaseType.STR ? "const char *const" : ("const " + cType(c.type, prefix));
+            sb.append("static ").append(declType).append(" ").append(prefix).append(c.name)
                     .append(" = ").append(emitExpr(c.value, prefix, mod, null)).append(";\n");
         }
         // Structs
@@ -663,7 +720,9 @@ public final class LyntraNativeCEmitter {
             VarRefExpr vr = (VarRefExpr) expr;
             for (ConstDecl c : mod.consts) {
                 if (c.name.equals(vr.name)) {
-                    return prefix + vr.name;
+                    return isCCompileTimeConst(c.value)
+                            ? (prefix + vr.name)
+                            : ("(" + emitExpr(c.value, prefix, mod, fn) + ")");
                 }
             }
             return vr.name;
@@ -685,11 +744,32 @@ public final class LyntraNativeCEmitter {
         }
         if (expr instanceof BinaryExpr) {
             BinaryExpr b = (BinaryExpr) expr;
-            if (">>>".equals(b.op)) {
-                String uType = (b.left.resolvedType.base == BaseType.I64) ? "uint64_t" : "uint32_t";
-                String sType = (b.left.resolvedType.base == BaseType.I64) ? "int64_t" : "int32_t";
+            if (b.left.resolvedType != null && b.left.resolvedType.base == BaseType.STR) {
+                String eqCall = "lyntra_str_eq(" + emitExpr(b.left, prefix, mod, fn) + ", " + emitExpr(b.right, prefix, mod, fn) + ")";
+                return "!=".equals(b.op) ? "(!" + eqCall + ")" : eqCall;
+            }
+            if ("<<".equals(b.op)) {
+                boolean is64 = b.left.resolvedType.base == BaseType.I64;
+                String uType = is64 ? "uint64_t" : "uint32_t";
+                String sType = is64 ? "int64_t" : "int32_t";
+                String mask = is64 ? "63U" : "31U";
                 return "((" + sType + ")((" + uType + ")(" + emitExpr(b.left, prefix, mod, fn)
-                        + ") >> (uint32_t)(" + emitExpr(b.right, prefix, mod, fn) + ")))";
+                        + ") << ((uint32_t)(" + emitExpr(b.right, prefix, mod, fn) + ") & " + mask + ")))";
+            }
+            if (">>".equals(b.op)) {
+                boolean is64 = b.left.resolvedType.base == BaseType.I64;
+                String sType = is64 ? "int64_t" : "int32_t";
+                String mask = is64 ? "63U" : "31U";
+                return "((" + sType + ")(" + emitExpr(b.left, prefix, mod, fn)
+                        + ") >> ((uint32_t)(" + emitExpr(b.right, prefix, mod, fn) + ") & " + mask + "))";
+            }
+            if (">>>".equals(b.op)) {
+                boolean is64 = b.left.resolvedType.base == BaseType.I64;
+                String uType = is64 ? "uint64_t" : "uint32_t";
+                String sType = is64 ? "int64_t" : "int32_t";
+                String mask = is64 ? "63U" : "31U";
+                return "((" + sType + ")((" + uType + ")(" + emitExpr(b.left, prefix, mod, fn)
+                        + ") >> ((uint32_t)(" + emitExpr(b.right, prefix, mod, fn) + ") & " + mask + ")))";
             }
             return "((" + emitExpr(b.left, prefix, mod, fn) + ") " + b.op + " (" + emitExpr(b.right, prefix, mod, fn) + "))";
         }
@@ -699,8 +779,37 @@ public final class LyntraNativeCEmitter {
         return "0";
     }
 
+    private static boolean isCCompileTimeConst(Expr e) {
+        if (e instanceof IntLitExpr || e instanceof FloatLitExpr || e instanceof BoolLitExpr
+                || e instanceof ColorLitExpr || e instanceof StringLitExpr
+                || e instanceof SizeofExpr || e instanceof OffsetofExpr) {
+            return true;
+        }
+        if (e instanceof FieldGetExpr && ((FieldGetExpr) e).isEnumVariant) return true;
+        if (e instanceof UnaryExpr) return isCCompileTimeConst(((UnaryExpr) e).operand);
+        if (e instanceof BinaryExpr) {
+            BinaryExpr b = (BinaryExpr) e;
+            return (b.left.resolvedType == null || b.left.resolvedType.base != BaseType.STR)
+                    && isCCompileTimeConst(b.left) && isCCompileTimeConst(b.right);
+        }
+        return false;
+    }
+
+    private static String emitSinglePrintC23(Expr arg, boolean nl, String prefix, ModuleNode mod, FnDecl fn) {
+        String end = nl ? "\\n" : "";
+        String e = emitExpr(arg, prefix, mod, fn);
+        BaseType bt = arg.resolvedType.base;
+        if (bt == BaseType.STR) return "printf(\"%s" + end + "\", " + e + ")";
+        if (bt == BaseType.COLOR) return "lyntra_print_color(" + e + ", " + (nl ? 1 : 0) + ")";
+        if (bt == BaseType.BOOL) return "printf(\"%s" + end + "\", (" + e + ") ? \"true\" : \"false\")";
+        if (bt == BaseType.PTR) return "printf(\"0x%016llX" + end + "\", (unsigned long long)(" + e + "))";
+        if (bt == BaseType.I64) return "printf(\"%lld" + end + "\", (long long)(" + e + "))";
+        if (bt == BaseType.F32 || bt == BaseType.F64) return "printf(\"%g" + end + "\", (double)(" + e + "))";
+        return "printf(\"%d" + end + "\", (int)(" + e + "))";
+    }
+
     private static String emitCall(CallExpr call, String prefix, ModuleNode mod, FnDecl fn) {
-        String n = call.name;
+        String n = LyntraIntrinsics.normalize(call.name);
         List<Expr> a = call.args;
         if ("len".equals(n)) {
             return "_len_" + ((VarRefExpr) a.get(0)).name;
@@ -813,18 +922,23 @@ public final class LyntraNativeCEmitter {
         if ("println".equals(n) && a.isEmpty()) return "printf(\"\\n\")";
         if ("print".equals(n) || "println".equals(n)) {
             boolean nl = "println".equals(n);
-            String end = nl ? "\\n" : "";
-            Expr arg = a.get(0);
-            String e = emitExpr(arg, prefix, mod, fn);
-            BaseType bt = arg.resolvedType.base;
-            if (bt == BaseType.STR) return "printf(\"%s" + end + "\", " + e + ")";
-            if (bt == BaseType.COLOR) return "lyntra_print_color(" + e + ", " + (nl ? 1 : 0) + ")";
-            if (bt == BaseType.BOOL) return "printf(\"%s" + end + "\", (" + e + ") ? \"true\" : \"false\")";
-            if (bt == BaseType.PTR) return "printf(\"0x%016llX" + end + "\", (unsigned long long)(" + e + "))";
-            if (bt == BaseType.I64) return "printf(\"%lld" + end + "\", (long long)(" + e + "))";
-            if (bt == BaseType.F32 || bt == BaseType.F64) return "printf(\"%g" + end + "\", (double)(" + e + "))";
-            return "printf(\"%d" + end + "\", (int)(" + e + "))";
+            if (a.size() == 1) {
+                return emitSinglePrintC23(a.get(0), nl, prefix, mod, fn);
+            }
+            StringBuilder pb = new StringBuilder("(");
+            for (int i = 0; i < a.size(); i++) {
+                if (i > 0) pb.append(", ");
+                boolean lastNl = nl && (i == a.size() - 1);
+                pb.append("(void)").append(emitSinglePrintC23(a.get(i), lastNl, prefix, mod, fn));
+            }
+            return pb.append(")").toString();
         }
+        if ("morton2d".equals(n)) return "lyntra_morton2d(" + emitExpr(a.get(0), prefix, mod, fn) + ", " + emitExpr(a.get(1), prefix, mod, fn) + ")";
+        if ("morton3d".equals(n)) return "lyntra_morton3d(" + emitExpr(a.get(0), prefix, mod, fn) + ", " + emitExpr(a.get(1), prefix, mod, fn) + ", " + emitExpr(a.get(2), prefix, mod, fn) + ")";
+        if ("wyhash64".equals(n)) return "lyntra_wyhash64(" + emitExpr(a.get(0), prefix, mod, fn) + ", " + emitExpr(a.get(1), prefix, mod, fn) + ")";
+        if ("swar_flood64".equals(n)) return "lyntra_swar_flood64(" + emitExpr(a.get(0), prefix, mod, fn) + ", " + emitExpr(a.get(1), prefix, mod, fn) + ")";
+        if ("ao_vertex".equals(n)) return "lyntra_ao_vertex(" + emitExpr(a.get(0), prefix, mod, fn) + ", " + emitExpr(a.get(1), prefix, mod, fn) + ", " + emitExpr(a.get(2), prefix, mod, fn) + ")";
+        if ("normal_shade".equals(n)) return "lyntra_normal_shade(" + emitExpr(a.get(0), prefix, mod, fn) + ", " + emitExpr(a.get(1), prefix, mod, fn) + ", " + emitExpr(a.get(2), prefix, mod, fn) + ", " + emitExpr(a.get(3), prefix, mod, fn) + ", " + emitExpr(a.get(4), prefix, mod, fn) + ")";
         if ("ptr_add".equals(n)) {
             return "((" + emitExpr(a.get(0), prefix, mod, fn) + ") + (int64_t)(" + emitExpr(a.get(1), prefix, mod, fn) + "))";
         }

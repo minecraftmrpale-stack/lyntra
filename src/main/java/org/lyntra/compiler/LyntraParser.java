@@ -12,7 +12,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Recursive-Descent & Operator-Precedence Parser for Lyntra 1.0 ("JVM-Breaker Edition").
+ * Recursive-Descent & Operator-Precedence Parser for Lyntra 1.1 ("Natural English & JVM-Breaker Edition").
+ *
+ * Parses both classic systems syntax (`pub fn`, `->`, `=>`, `|>`, `let mut`, `&f32[]`, `&mut f32[]`, `match`)
+ * AND natural spoken English (`public define`, `gives`, `then`, `into`, `var x be 0`, `set x to 5`,
+ * `increase x by 1`, `when x is at least 10`, `unless`, `until`, `repeat i from 0 below n by 2`,
+ * `readonly float[]`, `writable float[]`, `check x { when ... then ... otherwise ... }`) into the
+ * exact same zero-overhead typed AST!
  */
 public final class LyntraParser {
     private final String fileName;
@@ -20,6 +26,7 @@ public final class LyntraParser {
     private final Set<String> knownStructs = new HashSet<String>();
     private final Set<String> knownEnums = new HashSet<String>();
     private int idx = 0;
+    private int syntheticCounter = 0;
 
     public LyntraParser(String fileName, List<Token> tokens) {
         this.fileName = fileName != null ? fileName : "<memory.lyn>";
@@ -57,19 +64,20 @@ public final class LyntraParser {
         List<EnumDecl> enums = new ArrayList<EnumDecl>();
         List<FnDecl> fns = new ArrayList<FnDecl>();
         while (!isAtEnd()) {
-            if (check(TokenKind.CONST)) {
-                consts.add(parseConst());
-            } else if (check(TokenKind.STRUCT)) {
+            List<Annotation> anns = check(TokenKind.AT) ? parseAnnotations() : new ArrayList<Annotation>(0);
+            boolean hasPub = match(TokenKind.PUB);
+            if (anns.isEmpty() && check(TokenKind.CONST)) {
+                consts.add(parseConst(hasPub));
+            } else if (anns.isEmpty() && check(TokenKind.STRUCT)) {
                 structs.add(parseStruct());
-            } else if (check(TokenKind.ENUM)) {
+            } else if (anns.isEmpty() && check(TokenKind.ENUM)) {
                 enums.add(parseEnum());
-            } else if (check(TokenKind.AT) || check(TokenKind.PUB) || check(TokenKind.FN)) {
-                List<Annotation> anns = parseAnnotations();
-                fns.add(parseFn(anns));
+            } else if (!anns.isEmpty() || hasPub || check(TokenKind.FN) || checkWord("to")) {
+                fns.add(parseFn(anns, hasPub));
             } else {
                 Token t = peek();
                 throw new LyntraCompileException("E0010", fileName, t.line, t.col,
-                        "Expected top-level 'const', 'struct', 'enum', '@annotation', 'pub fn', or 'fn', found " + t);
+                        "Expected top-level 'const'/'constant', 'struct'/'record', 'enum'/'choice', '@annotation', or 'pub fn'/'public define', found " + t);
             }
             skipSeparators();
         }
@@ -80,31 +88,35 @@ public final class LyntraParser {
         List<Annotation> out = new ArrayList<Annotation>();
         while (check(TokenKind.AT)) {
             Token at = advance();
-            String name = expect(TokenKind.IDENT, "Expected annotation name after '@'").text;
+            Token nameTok = advance();
+            if (nameTok.kind != TokenKind.IDENT && nameTok.kind != TokenKind.UNSAFE) {
+                throw new LyntraCompileException("E0010", fileName, nameTok.line, nameTok.col,
+                        "Expected annotation name after '@'");
+            }
             int intArg = 0;
             if (match(TokenKind.LPAREN)) {
-                Token num = expect(TokenKind.INT_LIT, "Expected integer argument in @" + name + "(...)");
+                Token num = expect(TokenKind.INT_LIT, "Expected integer argument in @" + nameTok.text + "(...)");
                 intArg = (int) parseLongLiteral(num.text);
                 expect(TokenKind.RPAREN, "Expected ')' after annotation argument");
             }
-            out.add(new Annotation(name, intArg, at.line, at.col));
+            out.add(new Annotation(nameTok.text, intArg, at.line, at.col));
             skipNewlines();
         }
         return out;
     }
 
     private StructDecl parseStruct() {
-        Token start = expect(TokenKind.STRUCT, "Expected 'struct'");
-        String name = expect(TokenKind.IDENT, "Expected struct name").text;
+        Token start = expect(TokenKind.STRUCT, "Expected 'struct' or 'record'");
+        String name = expect(TokenKind.IDENT, "Expected struct/record name").text;
         knownStructs.add(name);
         skipNewlines();
-        expect(TokenKind.LBRACE, "Expected '{' after struct name");
+        expect(TokenKind.LBRACE, "Expected '{' after struct/record name");
         skipSeparators();
         List<StructField> fields = new ArrayList<StructField>();
         int byteOffset = 0;
         while (!check(TokenKind.RBRACE) && !isAtEnd()) {
-            Token fTok = expect(TokenKind.IDENT, "Expected struct field name");
-            expect(TokenKind.COLON, "Expected ':' after struct field name");
+            Token fTok = expect(TokenKind.IDENT, "Expected field name");
+            expect(TokenKind.COLON, "Expected ':' after field name");
             LyntraType fType = parseType();
             if (fType.isArray || fType.isStruct() || fType.base == BaseType.VOID) {
                 throw new LyntraCompileException("E0014", fileName, fTok.line, fTok.col,
@@ -128,17 +140,17 @@ public final class LyntraParser {
     }
 
     private EnumDecl parseEnum() {
-        Token start = expect(TokenKind.ENUM, "Expected 'enum'");
-        String name = expect(TokenKind.IDENT, "Expected enum name").text;
+        Token start = expect(TokenKind.ENUM, "Expected 'enum' or 'choice'");
+        String name = expect(TokenKind.IDENT, "Expected enum/choice name").text;
         knownEnums.add(name);
         skipNewlines();
-        expect(TokenKind.LBRACE, "Expected '{' after enum name");
+        expect(TokenKind.LBRACE, "Expected '{' after enum/choice name");
         skipSeparators();
         Map<String, Integer> variants = new LinkedHashMap<String, Integer>();
         int nextVal = 0;
         while (!check(TokenKind.RBRACE) && !isAtEnd()) {
-            Token vTok = expect(TokenKind.IDENT, "Expected enum variant name");
-            if (match(TokenKind.EQ)) {
+            Token vTok = expect(TokenKind.IDENT, "Expected variant name");
+            if (match(TokenKind.EQ) || matchWord("be")) {
                 boolean neg = match(TokenKind.MINUS);
                 Token num = expect(TokenKind.INT_LIT, "Expected integer value for enum variant");
                 int v = (int) parseLongLiteral(num.text);
@@ -153,20 +165,26 @@ public final class LyntraParser {
         return new EnumDecl(name, variants, start.line, start.col);
     }
 
-    private ConstDecl parseConst() {
-        Token start = expect(TokenKind.CONST, "Expected 'const'");
+    private ConstDecl parseConst(boolean isPub) {
+        Token start = expect(TokenKind.CONST, "Expected 'const' or 'constant'");
         String name = expect(TokenKind.IDENT, "Expected constant name").text;
-        expect(TokenKind.COLON, "Expected ':' in const declaration");
-        LyntraType type = parseType();
-        expect(TokenKind.EQ, "Expected '=' in const declaration");
+        LyntraType type = null;
+        if (match(TokenKind.COLON)) {
+            type = parseType();
+        }
+        if (!match(TokenKind.EQ) && !match(TokenKind.WALRUS) && !matchWord("be")) {
+            expect(TokenKind.EQ, "Expected '=' or 'be' in constant declaration");
+        }
         Expr val = parseExpr();
-        return new ConstDecl(name, type, val, start.line, start.col);
+        return new ConstDecl(isPub, name, type, val, start.line, start.col);
     }
 
-    private FnDecl parseFn(List<Annotation> anns) {
+    private FnDecl parseFn(List<Annotation> anns, boolean preMatchedPub) {
         Token start = peek();
-        boolean isPub = match(TokenKind.PUB);
-        expect(TokenKind.FN, "Expected 'fn' / 'def' / 'func'");
+        boolean isPub = preMatchedPub || match(TokenKind.PUB);
+        if (!match(TokenKind.FN) && !matchWord("to")) {
+            expect(TokenKind.FN, "Expected 'fn' / 'def' / 'func' / 'define' / 'function'");
+        }
         String name = expect(TokenKind.IDENT, "Expected function name").text;
         expect(TokenKind.LPAREN, "Expected '(' after function name");
         List<Param> params = new ArrayList<Param>();
@@ -186,7 +204,7 @@ public final class LyntraParser {
                 if (ownPrefix) {
                     if (!pType.isArray) {
                         throw new LyntraCompileException("E0011", fileName, pTok.line, pTok.col,
-                                "'own' qualifier applies to array/buffer types");
+                                "'own'/'owned' qualifier applies to array/buffer types");
                     }
                     pType = new LyntraType(pType.base, true, Ownership.OWNED);
                 }
@@ -197,13 +215,13 @@ public final class LyntraParser {
         expect(TokenKind.RPAREN, "Expected ')' after parameters");
 
         LyntraType retType = LyntraType.prim(BaseType.VOID);
-        if (match(TokenKind.ARROW)) {
+        if (match(TokenKind.ARROW) || matchWord("gives") || matchWord("returns")) {
             retType = parseType();
         }
         skipNewlines();
         BlockStmt body;
-        // Lyntra 1.0 ultra-short 1-line expression-bodied function: `pub fn f(x: i32) -> i32 => x * 2`
-        if (match(TokenKind.FAT_ARROW)) {
+        // 1-line expression-bodied function: `=> expr` or `then expr`
+        if (match(TokenKind.FAT_ARROW) || (check(TokenKind.THEN) && peekAt(1).kind != TokenKind.LBRACE && match(TokenKind.THEN))) {
             Expr exprBody = parseExpr();
             List<Stmt> one = new ArrayList<Stmt>(1);
             if (retType.base == BaseType.VOID && !retType.isArray) {
@@ -213,6 +231,7 @@ public final class LyntraParser {
             }
             body = new BlockStmt(one, exprBody.line, exprBody.col);
         } else {
+            match(TokenKind.THEN);
             body = parseBlock();
         }
         return new FnDecl(isPub, name, params, retType, body, anns, start.line, start.col);
@@ -224,6 +243,12 @@ public final class LyntraParser {
         if (match(TokenKind.AMP)) {
             explicitBorrow = true;
             own = match(TokenKind.MUT) ? Ownership.BORROW_MUT : Ownership.BORROW_SHARED;
+        } else if (match(TokenKind.READONLY)) {
+            explicitBorrow = true;
+            own = Ownership.BORROW_SHARED;
+        } else if (match(TokenKind.WRITABLE)) {
+            explicitBorrow = true;
+            own = Ownership.BORROW_MUT;
         } else if (match(TokenKind.OWN)) {
             own = Ownership.OWNED;
         }
@@ -241,25 +266,13 @@ public final class LyntraParser {
                 return LyntraType.enumType(t.text);
             }
             throw new LyntraCompileException("E0412", fileName, t.line, t.col,
-                    "Unknown type '" + t.text + "' (not a primitive, struct, or enum)");
+                    "Unknown type '" + t.text + "' (not a primitive, struct/record, or enum/choice)");
         }
 
-        BaseType base;
-        switch (t.kind) {
-            case TYPE_I8: base = BaseType.I8; break;
-            case TYPE_I16: base = BaseType.I16; break;
-            case TYPE_I32: base = BaseType.I32; break;
-            case TYPE_I64: base = BaseType.I64; break;
-            case TYPE_F32: base = BaseType.F32; break;
-            case TYPE_F64: base = BaseType.F64; break;
-            case TYPE_BOOL: base = BaseType.BOOL; break;
-            case TYPE_PTR: base = BaseType.PTR; break;
-            case TYPE_COLOR: base = BaseType.COLOR; break;
-            case TYPE_STR: base = BaseType.STR; break;
-            case TYPE_VOID: base = BaseType.VOID; break;
-            default:
-                throw new LyntraCompileException("E0012", fileName, t.line, t.col,
-                        "Expected Lyntra type (i8, i16, i32, i64, f32, f64, bool, ptr, color, void, struct, enum), found " + t);
+        BaseType base = tokenToBaseType(t.kind);
+        if (base == null) {
+            throw new LyntraCompileException("E0012", fileName, t.line, t.col,
+                    "Expected Lyntra type (int/i32, long/i64, float/f32, double/f64, byte/i8, short/i16, bool/boolean, text/str, color, ptr/pointer, nothing/void, record/struct, choice/enum), found " + t);
         }
 
         boolean isArray = false;
@@ -271,9 +284,26 @@ public final class LyntraParser {
             }
         } else if (explicitBorrow) {
             throw new LyntraCompileException("E0013", fileName, t.line, t.col,
-                    "Borrows (& / &mut) in Lyntra apply to array buffers (e.g. &i64[], &mut i32[])");
+                    "Borrows (& / &mut / readonly / writable) apply to array buffers (e.g. readonly float[], writable int[])");
         }
         return new LyntraType(base, isArray, own);
+    }
+
+    private static BaseType tokenToBaseType(TokenKind kind) {
+        switch (kind) {
+            case TYPE_I8: return BaseType.I8;
+            case TYPE_I16: return BaseType.I16;
+            case TYPE_I32: return BaseType.I32;
+            case TYPE_I64: return BaseType.I64;
+            case TYPE_F32: return BaseType.F32;
+            case TYPE_F64: return BaseType.F64;
+            case TYPE_BOOL: return BaseType.BOOL;
+            case TYPE_PTR: return BaseType.PTR;
+            case TYPE_COLOR: return BaseType.COLOR;
+            case TYPE_STR: return BaseType.STR;
+            case TYPE_VOID: return BaseType.VOID;
+            default: return null;
+        }
     }
 
     private BlockStmt parseBlock() {
@@ -296,21 +326,24 @@ public final class LyntraParser {
             for (Annotation a : anns) {
                 if ("unroll".equals(a.name) && a.intArg > 1) unroll = Math.min(8, a.intArg);
             }
-            if (check(TokenKind.FOR)) {
-                return parseForRange(unroll);
-            }
+            if (check(TokenKind.FOR)) return parseForRange(unroll);
+            if (check(TokenKind.REPEAT)) return parseRepeat(unroll);
             throw new LyntraCompileException("E0015", fileName, peek().line, peek().col,
-                    "Statement annotation @unroll(...) must precede a 'for' loop");
+                    "Statement annotation @unroll(...) must precede a 'for' or 'repeat' loop");
         }
         if (t.kind == TokenKind.UNSAFE) {
             advance();
             skipNewlines();
             return new UnsafeBlockStmt(parseBlock(), t.line, t.col);
         }
-        if (t.kind == TokenKind.LET) return parseLet();
-        if (t.kind == TokenKind.IF) return parseIf();
-        if (t.kind == TokenKind.WHILE) return parseWhile();
-        if (t.kind == TokenKind.FOR) return parseForRange(1);
+        if (t.kind == TokenKind.LET) return parseLet(false);
+        if (t.kind == TokenKind.VAR) return parseLet(true);
+        if (t.kind == TokenKind.IF) return parseIf(false);
+        if (t.kind == TokenKind.UNLESS) return parseIf(true);
+        if (t.kind == TokenKind.WHILE) return parseWhile(false);
+        if (t.kind == TokenKind.UNTIL) return parseWhile(true);
+        if (t.kind == TokenKind.FOR) return parseForOrEach(1);
+        if (t.kind == TokenKind.REPEAT) return parseRepeat(1);
         if (t.kind == TokenKind.FOR_SECTION) return parseForSection();
         if (t.kind == TokenKind.FOR_CHUNK) return parseForChunk();
         if (t.kind == TokenKind.MATCH) return parseMatch();
@@ -321,8 +354,45 @@ public final class LyntraParser {
         if (t.kind == TokenKind.CONTINUE) { advance(); return new ContinueStmt(t.line, t.col); }
         if (t.kind == TokenKind.LBRACE) return parseBlock();
 
+        // Contextual Natural Spoken-English Statements (leave variables/functions with these names 100% usable!)
         if (t.kind == TokenKind.IDENT) {
             Token next = peekAt(1);
+            // `give back <expr>` -> return <expr>
+            if ("give".equals(t.text) && next.kind == TokenKind.IDENT && "back".equals(next.text)) {
+                advance();
+                advance();
+                if (check(TokenKind.NEWLINE) || check(TokenKind.SEMI) || check(TokenKind.RBRACE) || check(TokenKind.EOF)) {
+                    return new ReturnStmt(null, t.line, t.col);
+                }
+                return new ReturnStmt(parseExpr(), t.line, t.col);
+            }
+            // `set <target> to <expr>`
+            if ("set".equals(t.text) && next.kind == TokenKind.IDENT) {
+                return parseSpokenMutation("=", "to");
+            }
+            // `increase <target> by <expr>` / `decrease` / `multiply` / `divide` / `modulo`
+            if ("increase".equals(t.text) && next.kind == TokenKind.IDENT) {
+                return parseSpokenMutation("+=", "by");
+            }
+            if ("decrease".equals(t.text) && next.kind == TokenKind.IDENT) {
+                return parseSpokenMutation("-=", "by");
+            }
+            if ("multiply".equals(t.text) && next.kind == TokenKind.IDENT) {
+                return parseSpokenMutation("*=", "by");
+            }
+            if ("divide".equals(t.text) && next.kind == TokenKind.IDENT) {
+                return parseSpokenMutation("/=", "by");
+            }
+            if ("modulo".equals(t.text) && next.kind == TokenKind.IDENT) {
+                return parseSpokenMutation("%=", "by");
+            }
+            // `check <expr> { ... }` / `inspect <expr> { ... }` (when not `check(...)` or `check = ...`)
+            if (("check".equals(t.text) || "inspect".equals(t.text))
+                    && next.kind != TokenKind.LPAREN && next.kind != TokenKind.WALRUS
+                    && next.kind != TokenKind.LBRACKET && !isAssignOp(next.kind)) {
+                return parseMatch();
+            }
+
             if (next.kind == TokenKind.WALRUS) {
                 advance();
                 advance();
@@ -336,8 +406,8 @@ public final class LyntraParser {
                 return new AssignStmt(t.text, op.text, val, t.line, t.col);
             }
             if (next.kind == TokenKind.DOT && peekAt(2).kind == TokenKind.IDENT && isAssignOp(peekAt(3).kind)) {
-                advance(); // targetVar
-                advance(); // .
+                advance();
+                advance();
                 String fieldName = advance().text;
                 Token op = advance();
                 Expr val = parseExpr();
@@ -360,16 +430,47 @@ public final class LyntraParser {
         return new ExprStmt(expr, t.line, t.col);
     }
 
-    private Stmt parseLet() {
-        Token start = expect(TokenKind.LET, "Expected 'let'");
-        boolean mut = match(TokenKind.MUT);
-        String name = expect(TokenKind.IDENT, "Expected variable name after 'let'").text;
+    /** Parses `set x to v`, `set pt.x to v`, `set arr[i] to v`, `increase x by v`, etc. */
+    private Stmt parseSpokenMutation(String op, String prep) {
+        Token verb = advance();
+        Token target = expect(TokenKind.IDENT, "Expected target variable after '" + verb.text + "'");
+        if (match(TokenKind.DOT)) {
+            String fieldName = expect(TokenKind.IDENT, "Expected field name after '.'").text;
+            expectWordOrOp(prep, TokenKind.EQ);
+            Expr val = parseExpr();
+            return new FieldAssignStmt(target.text, fieldName, op, val, verb.line, verb.col);
+        }
+        if (match(TokenKind.LBRACKET)) {
+            Expr idxExpr = parseExpr();
+            expect(TokenKind.RBRACKET, "Expected ']' after array index");
+            expectWordOrOp(prep, TokenKind.EQ);
+            Expr val = parseExpr();
+            return new IndexAssignStmt(target.text, idxExpr, op, val, verb.line, verb.col);
+        }
+        expectWordOrOp(prep, TokenKind.EQ);
+        Expr val = parseExpr();
+        return new AssignStmt(target.text, op, val, verb.line, verb.col);
+    }
+
+    private void expectWordOrOp(String expectedWord, TokenKind altOp) {
+        if (matchWord(expectedWord) || match(altOp)) {
+            return;
+        }
+        Token got = peek();
+        throw new LyntraCompileException("E0010", fileName, got.line, got.col,
+                "Expected '" + expectedWord + "', found " + got);
+    }
+
+    private Stmt parseLet(boolean defaultMut) {
+        Token start = advance(); // LET or VAR
+        boolean mut = defaultMut | match(TokenKind.MUT);
+        String name = expect(TokenKind.IDENT, "Expected variable name").text;
         LyntraType type = null;
         if (match(TokenKind.COLON)) {
             type = parseType();
         }
-        if (!match(TokenKind.EQ) && !match(TokenKind.WALRUS)) {
-            expect(TokenKind.EQ, "Expected '=' or ':=' in let binding");
+        if (!match(TokenKind.EQ) && !match(TokenKind.WALRUS) && !matchWord("be")) {
+            expect(TokenKind.EQ, "Expected '=', ':=', or 'be' in variable binding");
         }
         Expr init = parseExpr();
         return new VarDeclStmt(name, mut, type, init, start.line, start.col);
@@ -378,6 +479,19 @@ public final class LyntraParser {
     private BlockStmt parseBlockOrArrowStmt() {
         skipNewlines();
         if (match(TokenKind.FAT_ARROW)) {
+            if (check(TokenKind.LBRACE)) {
+                return parseBlock();
+            }
+            Stmt single = parseStmt();
+            List<Stmt> one = new ArrayList<Stmt>(1);
+            one.add(single);
+            return new BlockStmt(one, single.line, single.col);
+        }
+        if (match(TokenKind.THEN)) {
+            skipNewlines();
+            if (check(TokenKind.LBRACE)) {
+                return parseBlock();
+            }
             Stmt single = parseStmt();
             List<Stmt> one = new ArrayList<Stmt>(1);
             one.add(single);
@@ -386,20 +500,28 @@ public final class LyntraParser {
         return parseBlock();
     }
 
-    private Stmt parseIf() {
-        Token start = expect(TokenKind.IF, "Expected 'if'");
+    private Stmt parseIf(boolean negateFirst) {
+        Token start = advance(); // IF/WHEN or UNLESS
         List<IfBranch> branches = new ArrayList<IfBranch>();
         Expr cond = parseExpr();
+        if (negateFirst) {
+            cond = new UnaryExpr("!", cond, start.line, start.col);
+        }
         BlockStmt body = parseBlockOrArrowStmt();
         branches.add(new IfBranch(cond, body));
 
         skipNewlines();
-        while (match(TokenKind.ELIF) || (check(TokenKind.ELSE) && peekAt(1).kind == TokenKind.IF)) {
+        while (match(TokenKind.ELIF) || (check(TokenKind.ELSE) && (peekAt(1).kind == TokenKind.IF || peekAt(1).kind == TokenKind.UNLESS))) {
+            boolean negBranch = false;
             if (check(TokenKind.ELSE)) {
-                advance();
-                advance();
+                advance(); // else / otherwise
+                negBranch = peek().kind == TokenKind.UNLESS;
+                advance(); // if / when / unless
             }
             Expr c = parseExpr();
+            if (negBranch) {
+                c = new UnaryExpr("!", c, c.line, c.col);
+            }
             BlockStmt b = parseBlockOrArrowStmt();
             branches.add(new IfBranch(c, b));
             skipNewlines();
@@ -411,23 +533,55 @@ public final class LyntraParser {
         return new IfStmt(branches, elseBody, start.line, start.col);
     }
 
-    private Stmt parseWhile() {
-        Token start = expect(TokenKind.WHILE, "Expected 'while'");
+    private Stmt parseWhile(boolean negate) {
+        Token start = advance(); // WHILE or UNTIL
         Expr cond = parseExpr();
+        if (negate) {
+            cond = new UnaryExpr("!", cond, start.line, start.col);
+        }
         BlockStmt body = parseBlockOrArrowStmt();
         return new WhileStmt(cond, body, start.line, start.col);
     }
 
-    /** Lyntra 1.0 Minecraft-Native 1-line 16x16x16 section loop in optimal YZX cache order! */
+    private Stmt parseForOrEach(int unrollFactor) {
+        // Natural English 3D/2D voxel loops:
+        // `for each voxel (x, y, z) [in section] { ... }`
+        // `for each column (x, z) [in chunk] { ... }`
+        if (peekAt(1).kind == TokenKind.IDENT && "each".equals(peekAt(1).text) && peekAt(2).kind == TokenKind.IDENT) {
+            String kind = peekAt(2).text;
+            if ("voxel".equals(kind)) {
+                Token start = advance(); // for
+                advance(); // each
+                advance(); // voxel
+                return parseSectionCoordsAndBody(start, true);
+            }
+            if ("column".equals(kind)) {
+                Token start = advance(); // for
+                advance(); // each
+                advance(); // column
+                return parseChunkCoordsAndBody(start, true);
+            }
+        }
+        return parseForRange(unrollFactor);
+    }
+
+    /** Lyntra 1-line 16x16x16 section loop in optimal YZX cache order! */
     private Stmt parseForSection() {
         Token start = expect(TokenKind.FOR_SECTION, "Expected 'for_section'");
-        expect(TokenKind.LPAREN, "Expected '(' after 'for_section'");
+        return parseSectionCoordsAndBody(start, false);
+    }
+
+    private Stmt parseSectionCoordsAndBody(Token start, boolean allowInSection) {
+        expect(TokenKind.LPAREN, "Expected '(' before (x, y, z)");
         String xVar = expect(TokenKind.IDENT, "Expected x variable name").text;
         expect(TokenKind.COMMA, "Expected ',' after x");
         String yVar = expect(TokenKind.IDENT, "Expected y variable name").text;
         expect(TokenKind.COMMA, "Expected ',' after y");
         String zVar = expect(TokenKind.IDENT, "Expected z variable name").text;
-        expect(TokenKind.RPAREN, "Expected ')' after for_section(x, y, z)");
+        expect(TokenKind.RPAREN, "Expected ')' after (x, y, z)");
+        if (allowInSection && match(TokenKind.IN)) {
+            matchWord("section");
+        }
         BlockStmt body = parseBlockOrArrowStmt();
 
         ForRangeStmt xLoop = new ForRangeStmt(xVar,
@@ -448,14 +602,21 @@ public final class LyntraParser {
                 null, false, 1, new BlockStmt(yBody, start.line, start.col), start.line, start.col);
     }
 
-    /** Lyntra 1.0 Minecraft-Native 1-line 16x16 chunk column loop in ZX cache order! */
+    /** Lyntra 1-line 16x16 chunk column loop in ZX cache order! */
     private Stmt parseForChunk() {
         Token start = expect(TokenKind.FOR_CHUNK, "Expected 'for_chunk'");
-        expect(TokenKind.LPAREN, "Expected '(' after 'for_chunk'");
+        return parseChunkCoordsAndBody(start, false);
+    }
+
+    private Stmt parseChunkCoordsAndBody(Token start, boolean allowInChunk) {
+        expect(TokenKind.LPAREN, "Expected '(' before (x, z)");
         String xVar = expect(TokenKind.IDENT, "Expected x variable name").text;
         expect(TokenKind.COMMA, "Expected ',' after x");
         String zVar = expect(TokenKind.IDENT, "Expected z variable name").text;
-        expect(TokenKind.RPAREN, "Expected ')' after for_chunk(x, z)");
+        expect(TokenKind.RPAREN, "Expected ')' after (x, z)");
+        if (allowInChunk && match(TokenKind.IN)) {
+            matchWord("chunk");
+        }
         BlockStmt body = parseBlockOrArrowStmt();
 
         ForRangeStmt xLoop = new ForRangeStmt(xVar,
@@ -470,10 +631,39 @@ public final class LyntraParser {
                 null, false, 1, new BlockStmt(zBody, start.line, start.col), start.line, start.col);
     }
 
+    /**
+     * Parses Natural English `repeat`:
+     *   - `repeat 10 times { ... }`
+     *   - `repeat i from 0 to 15 [by 2] { ... }` (inclusive)
+     *   - `repeat i from 0 below 16 [by 2] { ... }` (exclusive)
+     */
+    private Stmt parseRepeat(int unrollFactor) {
+        Token start = expect(TokenKind.REPEAT, "Expected 'repeat'");
+        if (check(TokenKind.IDENT)
+                && (checkAtWord(1, "from") || peekAt(1).kind == TokenKind.IN)) {
+            String varName = advance().text;
+            advance(); // 'from' or 'in'
+            return parseLoopBoundsAndBody(start, varName, unrollFactor);
+        }
+        String hiddenVar = "__lyn_rep_" + (syntheticCounter++);
+        Expr countExpr = parseExpr();
+        matchWord("times");
+        BlockStmt body = parseBlockOrArrowStmt();
+        return new ForRangeStmt(hiddenVar,
+                new IntLitExpr(0L, false, start.line, start.col),
+                countExpr, null, false, unrollFactor, body, start.line, start.col);
+    }
+
     private Stmt parseForRange(int unrollFactor) {
         Token start = expect(TokenKind.FOR, "Expected 'for'");
         String varName = expect(TokenKind.IDENT, "Expected loop variable name").text;
-        expect(TokenKind.IN, "Expected 'in' in for loop");
+        if (!match(TokenKind.IN) && !matchWord("from")) {
+            expect(TokenKind.IN, "Expected 'in' or 'from' in for loop");
+        }
+        return parseLoopBoundsAndBody(start, varName, unrollFactor);
+    }
+
+    private Stmt parseLoopBoundsAndBody(Token start, String varName, int unrollFactor) {
         Expr startExpr;
         Expr endExpr;
         Expr stepExpr = null;
@@ -493,40 +683,44 @@ public final class LyntraParser {
             }
             expect(TokenKind.RPAREN, "Expected ')' after range(...)");
         } else if (match(TokenKind.DOTDOT_EQ)) {
-            // Ultra-short zero-start inclusive range: `for i in ..=15`
             startExpr = new IntLitExpr(0L, false, start.line, start.col);
             inclusive = true;
             endExpr = parseExpr();
         } else if (match(TokenKind.DOTDOT)) {
-            // Ultra-short zero-start exclusive range: `for i in ..16`
             startExpr = new IntLitExpr(0L, false, start.line, start.col);
             endExpr = parseExpr();
         } else {
             startExpr = parseExpr();
-            if (match(TokenKind.DOTDOT_EQ)) {
+            if (match(TokenKind.DOTDOT_EQ) || matchWord("to")) {
                 inclusive = true;
-            } else {
-                expect(TokenKind.DOTDOT, "Expected '..' or '..=' in range loop");
+            } else if (!match(TokenKind.DOTDOT) && !matchWord("below") && !match(TokenKind.UNTIL)) {
+                expect(TokenKind.DOTDOT, "Expected '..', '..=', 'to', 'below', or 'until' in loop range");
             }
             endExpr = parseExpr();
+            if (matchWord("by")) {
+                stepExpr = parseExpr();
+            }
         }
         BlockStmt body = parseBlockOrArrowStmt();
         return new ForRangeStmt(varName, startExpr, endExpr, stepExpr, inclusive, unrollFactor, body, start.line, start.col);
     }
 
     private Stmt parseMatch() {
-        Token start = expect(TokenKind.MATCH, "Expected 'match'");
+        Token start = advance(); // MATCH or contextual 'check' / 'inspect'
         Expr subject = parseExpr();
         skipNewlines();
-        expect(TokenKind.LBRACE, "Expected '{' in match");
+        expect(TokenKind.LBRACE, "Expected '{' in match/check");
         skipSeparators();
         List<MatchArm> arms = new ArrayList<MatchArm>();
         while (!check(TokenKind.RBRACE) && !isAtEnd()) {
             boolean wildcard = false;
             List<MatchPattern> patterns = new ArrayList<MatchPattern>();
-            if (match(TokenKind.UNDERSCORE)) {
+            if (match(TokenKind.UNDERSCORE) || match(TokenKind.ELSE) || matchWord("default")) {
                 wildcard = true;
             } else {
+                if (!match(TokenKind.IF)) { // optional leading 'when'
+                    matchWord("case");      // or optional leading 'case'
+                }
                 do {
                     if (check(TokenKind.IDENT) && peekAt(1).kind == TokenKind.DOT) {
                         String eName = advance().text;
@@ -539,9 +733,13 @@ public final class LyntraParser {
                         int v = (int) parseLongLiteral(num.text);
                         patterns.add(new MatchPattern(neg ? -v : v));
                     }
-                } while (match(TokenKind.PIPE));
+                } while (match(TokenKind.PIPE) || match(TokenKind.OR));
             }
-            expect(TokenKind.FAT_ARROW, "Expected '=>' in match arm");
+            if (!match(TokenKind.FAT_ARROW) && !match(TokenKind.THEN)) {
+                if (!wildcard || !check(TokenKind.LBRACE)) {
+                    expect(TokenKind.FAT_ARROW, "Expected '=>' or 'then' in match/check arm");
+                }
+            }
             skipNewlines();
             BlockStmt armBody;
             if (check(TokenKind.LBRACE)) {
@@ -556,12 +754,12 @@ public final class LyntraParser {
             match(TokenKind.COMMA);
             skipSeparators();
         }
-        expect(TokenKind.RBRACE, "Expected '}' to close match");
+        expect(TokenKind.RBRACE, "Expected '}' to close match/check");
         return new MatchStmt(subject, arms, start.line, start.col);
     }
 
     private Stmt parseDefer() {
-        Token start = expect(TokenKind.DEFER, "Expected 'defer'");
+        Token start = expect(TokenKind.DEFER, "Expected 'defer' / 'cleanup' / 'later'");
         skipNewlines();
         if (check(TokenKind.LBRACE)) {
             return new DeferStmt(parseBlock(), start.line, start.col);
@@ -573,9 +771,9 @@ public final class LyntraParser {
     }
 
     private Stmt parseGoSpawn() {
-        Token start = expect(TokenKind.GO, "Expected 'go'");
-        String fnName = expect(TokenKind.IDENT, "Expected function name after 'go'").text;
-        expect(TokenKind.LPAREN, "Expected '(' after function name in 'go'");
+        Token start = expect(TokenKind.GO, "Expected 'go' / 'background' / 'spawn'");
+        String fnName = expect(TokenKind.IDENT, "Expected function name").text;
+        expect(TokenKind.LPAREN, "Expected '(' after function name");
         List<Expr> args = parseArgList();
         return new GoSpawnStmt(fnName, args, start.line, start.col);
     }
@@ -590,46 +788,33 @@ public final class LyntraParser {
     }
 
     // -------------------------------------------------------------------------
-    // Expressions (Precedence Climbing + Python Conditional Expression)
+    // Expressions (Precedence Climbing + Spoken-English Comparisons & Pipelines)
     // -------------------------------------------------------------------------
 
     private Expr parseExpr() {
         Expr expr = parsePipe();
-        // Python conditional expression: `thenVal if cond else elseVal`
+        // Conditional expression: `thenVal if/when cond else/otherwise elseVal`
         if (check(TokenKind.IF)) {
             Token ifTok = advance();
             Expr cond = parsePipe();
-            expect(TokenKind.ELSE, "Expected 'else' in conditional expression");
+            expect(TokenKind.ELSE, "Expected 'else' or 'otherwise' in conditional expression");
             Expr elseExpr = parseExpr();
             return new TernaryExpr(expr, cond, elseExpr, ifTok.line, ifTok.col);
         }
         return expr;
     }
 
-    /** Lyntra 1.0 ultra-short data pipeline: `x |> clamp(0.0f, 1.0f) |> aces_tonemap() |> f64()` */
+    /** Pipeline: `x |> clamp(0.0f, 1.0f)` OR spoken English `x into keep_between(0.0f, 1.0f) into float` */
     private Expr parsePipe() {
         Expr left = parseOr();
-        while (match(TokenKind.PIPE_GT)) {
+        while (match(TokenKind.PIPE_GT) || matchWord("into")) {
             Token target = advance();
-            if (target.kind == TokenKind.TYPE_I8 || target.kind == TokenKind.TYPE_I16 || target.kind == TokenKind.TYPE_I32
-                    || target.kind == TokenKind.TYPE_I64 || target.kind == TokenKind.TYPE_F32
-                    || target.kind == TokenKind.TYPE_F64 || target.kind == TokenKind.TYPE_PTR
-                    || target.kind == TokenKind.TYPE_COLOR) {
+            BaseType castBase = tokenToBaseType(target.kind);
+            if (castBase != null && castBase != BaseType.VOID && castBase != BaseType.BOOL && castBase != BaseType.STR) {
                 if (match(TokenKind.LPAREN)) {
                     expect(TokenKind.RPAREN, "Expected ')' after cast in pipeline");
                 }
-                BaseType bt;
-                switch (target.kind) {
-                    case TYPE_I8: bt = BaseType.I8; break;
-                    case TYPE_I16: bt = BaseType.I16; break;
-                    case TYPE_I32: bt = BaseType.I32; break;
-                    case TYPE_I64: bt = BaseType.I64; break;
-                    case TYPE_F32: bt = BaseType.F32; break;
-                    case TYPE_F64: bt = BaseType.F64; break;
-                    case TYPE_COLOR: bt = BaseType.COLOR; break;
-                    default: bt = BaseType.PTR; break;
-                }
-                left = new CastExpr(bt, left, target.line, target.col);
+                left = new CastExpr(castBase, left, target.line, target.col);
             } else if (target.kind == TokenKind.IDENT) {
                 List<Expr> args = new ArrayList<Expr>();
                 args.add(left);
@@ -639,7 +824,7 @@ public final class LyntraParser {
                 left = new CallExpr(target.text, args, target.line, target.col);
             } else {
                 throw new LyntraCompileException("E0022", fileName, target.line, target.col,
-                        "Expected function or cast target after '|>', found " + target);
+                        "Expected function or type target after '|>' / 'into', found " + target);
             }
         }
         return left;
@@ -694,22 +879,99 @@ public final class LyntraParser {
 
     private Expr parseEquality() {
         Expr left = parseComparison();
-        while (check(TokenKind.EQEQ) || check(TokenKind.NEQ)) {
-            Token op = advance();
+        while (true) {
+            Token opTok = peek();
+            String eqOp = matchEqualityOp();
+            if (eqOp == null) {
+                break;
+            }
             Expr right = parseComparison();
-            left = new BinaryExpr(op.text, left, right, op.line, op.col);
+            left = new BinaryExpr(eqOp, left, right, opTok.line, opTok.col);
         }
         return left;
     }
 
+    /** Matches `==`, `!=`, `equals`, `isnt`, `does not equal`, `is [not] [equal to]`. */
+    private String matchEqualityOp() {
+        if (match(TokenKind.EQEQ)) return "==";
+        if (match(TokenKind.NEQ)) return "!=";
+        if (matchWord("equals")) return "==";
+        if (matchWord("isnt")) return "!=";
+        if (checkWord("does") && peekAt(1).kind == TokenKind.NOT && checkAtWord(2, "equal")) {
+            advance(); advance(); advance();
+            return "!=";
+        }
+        if (checkWord("is")) {
+            // Leave ordering phrases (`is greater`, `is less`, `is at least`, `is above`, etc.) to parseComparison!
+            if (isOrderingAfterIs()) {
+                return null;
+            }
+            advance(); // consume 'is'
+            if (match(TokenKind.NOT)) {
+                if (checkWord("equal") && checkAtWord(1, "to")) {
+                    advance(); advance();
+                }
+                return "!=";
+            }
+            if (checkWord("equal") && checkAtWord(1, "to")) {
+                advance(); advance();
+            }
+            return "==";
+        }
+        return null;
+    }
+
+    private boolean isOrderingAfterIs() {
+        return checkAtWord(1, "greater") || checkAtWord(1, "more")
+                || checkAtWord(1, "above") || checkAtWord(1, "over")
+                || checkAtWord(1, "less") || checkAtWord(1, "fewer")
+                || checkAtWord(1, "below") || checkAtWord(1, "under")
+                || (checkAtWord(1, "at") && (checkAtWord(2, "least") || checkAtWord(2, "most")));
+    }
+
     private Expr parseComparison() {
         Expr left = parseShift();
-        while (check(TokenKind.LT) || check(TokenKind.LTE) || check(TokenKind.GT) || check(TokenKind.GTE)) {
-            Token op = advance();
+        while (true) {
+            Token opTok = peek();
+            String cmpOp = matchOrderingOp();
+            if (cmpOp == null) {
+                break;
+            }
             Expr right = parseShift();
-            left = new BinaryExpr(op.text, left, right, op.line, op.col);
+            left = new BinaryExpr(cmpOp, left, right, opTok.line, opTok.col);
         }
         return left;
+    }
+
+    /** Matches `<`, `<=`, `>`, `>=`, `exceeds`, `is greater/more than`, `is above/over`, `is less/fewer than`, `is below/under`, `is at least/most`. */
+    private String matchOrderingOp() {
+        if (match(TokenKind.LT)) return "<";
+        if (match(TokenKind.LTE)) return "<=";
+        if (match(TokenKind.GT)) return ">";
+        if (match(TokenKind.GTE)) return ">=";
+        if (matchWord("exceeds")) return ">";
+        if (checkWord("is") && isOrderingAfterIs()) {
+            advance(); // 'is'
+            if (matchWord("greater") || matchWord("more")) {
+                matchWord("than");
+                return ">";
+            }
+            if (matchWord("above") || matchWord("over")) {
+                return ">";
+            }
+            if (matchWord("less") || matchWord("fewer")) {
+                matchWord("than");
+                return "<";
+            }
+            if (matchWord("below") || matchWord("under")) {
+                return "<";
+            }
+            if (matchWord("at")) {
+                if (matchWord("least")) return ">=";
+                if (matchWord("most")) return "<=";
+            }
+        }
+        return null;
     }
 
     private Expr parseShift() {
@@ -748,7 +1010,7 @@ public final class LyntraParser {
         if (match(TokenKind.BANG) || match(TokenKind.NOT)) return new UnaryExpr("!", parseUnary(), t.line, t.col);
         if (match(TokenKind.TILDE)) return new UnaryExpr("~", parseUnary(), t.line, t.col);
         if (match(TokenKind.MOVE)) {
-            Token v = expect(TokenKind.IDENT, "Expected variable identifier after 'move'");
+            Token v = expect(TokenKind.IDENT, "Expected variable identifier after 'move'/'transfer'");
             return new MoveExpr(v.text, t.line, t.col);
         }
         return parsePrimary();
@@ -779,38 +1041,25 @@ public final class LyntraParser {
         }
         if (match(TokenKind.SIZEOF)) {
             expect(TokenKind.LPAREN, "Expected '(' after 'sizeof'");
-            String sName = expect(TokenKind.IDENT, "Expected struct name in sizeof(...)").text;
+            String sName = expect(TokenKind.IDENT, "Expected struct/record name in sizeof(...)").text;
             expect(TokenKind.RPAREN, "Expected ')' after sizeof(...)");
             return new SizeofExpr(sName, t.line, t.col);
         }
         if (match(TokenKind.OFFSETOF)) {
             expect(TokenKind.LPAREN, "Expected '(' after 'offsetof'");
-            String sName = expect(TokenKind.IDENT, "Expected struct name in offsetof(...)").text;
+            String sName = expect(TokenKind.IDENT, "Expected struct/record name in offsetof(...)").text;
             expect(TokenKind.COMMA, "Expected ',' in offsetof(Struct, field)");
             String fName = expect(TokenKind.IDENT, "Expected field name in offsetof(...)").text;
             expect(TokenKind.RPAREN, "Expected ')' after offsetof(...)");
             return new OffsetofExpr(sName, fName, t.line, t.col);
         }
-        if (t.kind == TokenKind.TYPE_I8 || t.kind == TokenKind.TYPE_I16 || t.kind == TokenKind.TYPE_I32
-                || t.kind == TokenKind.TYPE_I64 || t.kind == TokenKind.TYPE_F32
-                || t.kind == TokenKind.TYPE_F64 || t.kind == TokenKind.TYPE_PTR
-                || t.kind == TokenKind.TYPE_COLOR) {
+        BaseType castType = tokenToBaseType(t.kind);
+        if (castType != null && castType != BaseType.VOID && castType != BaseType.BOOL && castType != BaseType.STR) {
             advance();
             expect(TokenKind.LPAREN, "Expected '(' for cast " + t.text + "(...)");
             Expr inner = parseExpr();
             expect(TokenKind.RPAREN, "Expected ')' after cast");
-            BaseType bt;
-            switch (t.kind) {
-                case TYPE_I8: bt = BaseType.I8; break;
-                case TYPE_I16: bt = BaseType.I16; break;
-                case TYPE_I32: bt = BaseType.I32; break;
-                case TYPE_I64: bt = BaseType.I64; break;
-                case TYPE_F32: bt = BaseType.F32; break;
-                case TYPE_F64: bt = BaseType.F64; break;
-                case TYPE_COLOR: bt = BaseType.COLOR; break;
-                default: bt = BaseType.PTR; break;
-            }
-            return new CastExpr(bt, inner, t.line, t.col);
+            return new CastExpr(castType, inner, t.line, t.col);
         }
         if (match(TokenKind.LPAREN)) {
             Expr inner = parseExpr();
@@ -818,20 +1067,20 @@ public final class LyntraParser {
             return inner;
         }
         if (match(TokenKind.IDENT)) {
-            // Struct literal: `Vec3 { x: 1.0f, y: 2.0f, z: 3.0f }`
+            // Struct/record literal: `Vec3 { x: 1.0f, y: 2.0f, z: 3.0f }`
             if (knownStructs.contains(t.text) && check(TokenKind.LBRACE)) {
                 advance(); // {
                 skipSeparators();
                 Map<String, Expr> inits = new LinkedHashMap<String, Expr>();
                 while (!check(TokenKind.RBRACE) && !isAtEnd()) {
-                    String fName = expect(TokenKind.IDENT, "Expected field name in struct literal").text;
+                    String fName = expect(TokenKind.IDENT, "Expected field name in struct/record literal").text;
                     expect(TokenKind.COLON, "Expected ':' after field name");
                     Expr fVal = parseExpr();
                     inits.put(fName, fVal);
                     match(TokenKind.COMMA);
                     skipSeparators();
                 }
-                expect(TokenKind.RBRACE, "Expected '}' after struct literal");
+                expect(TokenKind.RBRACE, "Expected '}' after struct/record literal");
                 return new StructLitExpr(t.text, inits, t.line, t.col);
             }
             if (match(TokenKind.LPAREN)) {
@@ -931,7 +1180,7 @@ public final class LyntraParser {
 
     private static boolean isAssignOp(TokenKind k) {
         return k == TokenKind.EQ || k == TokenKind.PLUS_EQ || k == TokenKind.MINUS_EQ
-                || k == TokenKind.STAR_EQ || k == TokenKind.SLASH_EQ
+                || k == TokenKind.STAR_EQ || k == TokenKind.SLASH_EQ || k == TokenKind.PERCENT_EQ
                 || k == TokenKind.AMP_EQ || k == TokenKind.PIPE_EQ || k == TokenKind.CARET_EQ
                 || k == TokenKind.SHL_EQ || k == TokenKind.SHR_EQ || k == TokenKind.USHR_EQ;
     }
@@ -950,21 +1199,36 @@ public final class LyntraParser {
         int i = idx + offset;
         return i < tokens.size() ? tokens.get(i) : tokens.get(tokens.size() - 1);
     }
-    private boolean check(TokenKind k) { return peek().kind == k; }
-    private Token advance() {
-        Token t = tokens.get(idx);
-        if (idx + 1 < tokens.size()) idx++;
-        return t;
+    private boolean check(TokenKind kind) { return peek().kind == kind; }
+    private boolean checkWord(String word) {
+        Token t = peek();
+        return t.kind == TokenKind.IDENT && word.equals(t.text);
     }
-    private boolean match(TokenKind k) {
-        if (check(k)) { advance(); return true; }
+    private boolean checkAtWord(int offset, String word) {
+        Token t = peekAt(offset);
+        return t.kind == TokenKind.IDENT && word.equals(t.text);
+    }
+    private boolean matchWord(String word) {
+        if (checkWord(word)) {
+            advance();
+            return true;
+        }
         return false;
     }
-    private Token expect(TokenKind k, String msg) {
-        Token t = peek();
-        if (t.kind != k) {
-            throw new LyntraCompileException("E0021", fileName, t.line, t.col, msg + " (found " + t + ")");
+    private boolean match(TokenKind kind) {
+        if (check(kind)) {
+            advance();
+            return true;
         }
-        return advance();
+        return false;
+    }
+    private Token advance() {
+        if (!isAtEnd()) idx++;
+        return tokens.get(idx - 1);
+    }
+    private Token expect(TokenKind kind, String message) {
+        if (check(kind)) return advance();
+        Token t = peek();
+        throw new LyntraCompileException("E0010", fileName, t.line, t.col, message + " (got " + t + ")");
     }
 }
