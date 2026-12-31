@@ -14,7 +14,7 @@
             <Keywords name="Numbers, suffix2"></Keywords>
             <Keywords name="Numbers, range">.. ..=</Keywords>
             <Keywords name="Operators1">|> => -> := + - * / % &amp; | ^ ~ ! &lt; &gt; = ( ) [ ] { } , . : ;</Keywords>
-            <Keywords name="Operators2">and or not</Keywords>
+            <Keywords name="Operators2">and or not is isnt equals exceeds into</Keywords>
             <Keywords name="Folders in code1, open">{</Keywords>
             <Keywords name="Folders in code1, middle"></Keywords>
             <Keywords name="Folders in code1, close">}</Keywords>
@@ -24,9 +24,9 @@
             <Keywords name="Folders in comment, open"></Keywords>
             <Keywords name="Folders in comment, middle"></Keywords>
             <Keywords name="Folders in comment, close"></Keywords>
-            <Keywords name="Keywords1">if elif else for for_section for_chunk in range while match return break continue defer go</Keywords>
-            <Keywords name="Keywords2">module package pub fn def func struct enum const let mut own move unsafe sizeof offsetof true false True False</Keywords>
-            <Keywords name="Keywords3">i8 i16 i32 i64 f32 f64 bool ptr color str void</Keywords>
+            <Keywords name="Keywords1">if when unless elif else otherwise then for repeat each voxel column section chunk from to below by times for_section for_chunk in range while until match check inspect case default return give back break stop continue skip defer cleanup later go background spawn</Keywords>
+            <Keywords name="Keywords2">module package pub public fn def func function define gives returns struct record enum choice const constant let var be set increase decrease multiply divide modulo mut mutable changeable own owned readonly shared writable move transfer unsafe lowlevel unchecked sizeof offsetof true false True False yes no</Keywords>
+            <Keywords name="Keywords3">i8 byte i16 short i32 int integer number i64 long f32 float decimal f64 double bool boolean ptr pointer address color colour str text string void nothing</Keywords>
             <Keywords name="Keywords4">print println pack_blockpos unpack_bx unpack_by unpack_bz pack_chunkpos pack_sectionpos section_idx tensor_coarse tensor_fine pack_light unpack_block_light unpack_sky_light pack_abgr smoothstep srgb_to_linear linear_to_srgb aces_tonemap rgb rgba hsl_to_color mc_color color_r color_g color_b color_a color_luma color_to_abgr abgr_to_color color_to_argb argb_to_color color_mix color_shade color_saturate len popcnt ctz clz rotl rotr bswap abs sqrt rsqrt floor_i32 min max clamp lerp fma select f32_to_bits bits_to_f32 f64_to_bits bits_to_f64 ptr_null ptr_is_null ptr_add arena_mark arena_alloc arena_reset offheap_alloc offheap_free offheap_zero offheap_copy raw_load_i8 raw_load_i16 raw_load_i32 raw_load_i64 raw_load_f32 raw_load_f64 raw_store_i8 raw_store_i16 raw_store_i32 raw_store_i64 raw_store_f32 raw_store_f64 fast_load_i32 fast_load_i64 fast_load_f32 fast_load_f64 fast_store_i32 fast_store_i64 fast_store_f32 fast_store_f64</Keywords>
             <Keywords name="Keywords5">@ # &#167;</Keywords>
             <Keywords name="Keywords6"></Keywords>
